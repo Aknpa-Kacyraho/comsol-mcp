@@ -1,6 +1,6 @@
 # 自检报告
 
-版本 0.3.0，检查日期 2026-11-23。从用户、设计师、工程师三个视角逐项检查，
+版本 0.4.0，检查日期 2026-11-30。从用户、设计师、工程师三个视角逐项检查，
 每项都对应一次实际修复或验证。
 
 ## 用户视角
@@ -17,6 +17,8 @@
 | 导出数据有坐标吗 | 之前只有序号和值 | `comsol_export` 输出 `x,y,z` 列（数据集支持时） |
 | 重复打开同一个文件会堆副本吗 | 之前会生成 model2/model3 | `comsol_open` 检测同路径模型并复用 |
 | 截图会看不到窗口吗 | 最小化时截不到 | 自动恢复→截图→恢复最小化 |
+| 网格能不能按课程要求调 | 之前只有 size 1–9 | `comsol_mesh` 支持全局尺寸、自定义 hmax/hmin/hgrad、局部 Size、FreeQuad/Map/Sweep、边界层 |
+| 网格质量怎么判断 | 之前没有质量数据 | `stats` 返回最小/平均质量和最大增长率，MESH-GUIDE 给了判断阈值 |
 
 ## 设计师视角
 
@@ -54,6 +56,7 @@ smoke_test.py      all checks passed   39.8s
 modeling_test.py   all checks passed   39.6s
 full_test.py       all checks passed   42.4s
 edge_test.py       all checks passed   28.6s
+mesh_test.py       all checks passed   30.2s
 ruff check         All checks passed!
 ```
 

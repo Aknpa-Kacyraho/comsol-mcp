@@ -80,7 +80,8 @@ j.study().create('std1').create('stat', 'Stationary')
     check("model built", build.get("result") == "built")
 
     mesh = call("comsol_mesh", size=5)
-    check("mesh generated", (mesh.get("elements") or 0) > 0, f"elements={mesh.get('elements')}")
+    mesh_elems = (mesh.get("stats") or {}).get("elements") or 0
+    check("mesh generated", mesh_elems > 0, f"elements={mesh_elems}")
 
     solved = call("comsol_solve")
     check("solved", "elapsed_s" in solved, f"{solved.get('elapsed_s')}s")

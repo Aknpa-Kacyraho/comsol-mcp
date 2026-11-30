@@ -124,7 +124,8 @@ def main():
 
     # --- 网格 ---
     mesh = call("comsol_mesh", size=5)
-    check("mesh", (mesh.get("elements") or 0) > 0, f"elements={mesh.get('elements')}")
+    mesh_elems = (mesh.get("stats") or {}).get("elements") or 0
+    check("mesh", mesh_elems > 0, f"elements={mesh_elems}")
 
     # --- 参数与扫描 ---
     params = call("comsol_params", values={"T_top": "373.15[K]", "T_bot": "293.15[K]"})

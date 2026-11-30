@@ -51,6 +51,7 @@ python tests\smoke_test.py
 python tests\modeling_test.py
 python tests\full_test.py
 python tests\edge_test.py
+python tests\mesh_test.py
 ```
 
 每个测试都会在随机端口起独立 server，跑完自动清理，不影响正在使用的 COMSOL。
@@ -140,7 +141,7 @@ python tests\edge_test.py
 | `comsol_material` | 材料：内置铜/铝/钢/硅/水/空气预设，或自定义物性 |
 | `comsol_params` | 读写全局参数（支持 `200[A]`、`1.5[mm]`） |
 | `comsol_sweep` | 参数扫描（参数名 + 取值列表，自动推断单位） |
-| `comsol_mesh` | 生成网格，可选密度 1–9 |
+| `comsol_mesh` | 网格：特征树、全局尺寸 1–9、局部 Size 细化、FreeTri/FreeQuad/Map/Sweep、边界层、质量统计 |
 | `comsol_solve` | 运行研究，支持后台模式 |
 | `comsol_eval` | 表达式求值，返回 min/max/mean |
 | `comsol_plot` | 任意表达式出表面图并导出 PNG |
@@ -217,6 +218,11 @@ flux.set('q0', '1e4[W/m^2]')
 
 0.3.0 经过了用户 / 设计师 / 工程师三视角检查，清单和修复记录见
 [docs/SELF-CHECK.md](docs/SELF-CHECK.md)。
+
+## 文档
+
+- [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — 网格手册：尺寸等级、单元类型、局部细化、边界层、质量判断、网格独立性
+- [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — 0.4.0 的用户 / 设计师 / 工程师自检
 
 ## 免责声明
 

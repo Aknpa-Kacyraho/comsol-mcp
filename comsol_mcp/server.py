@@ -1257,8 +1257,17 @@ HELP_TOPICS: dict[str, str] = {
         "绑定到物理场：comsol_physics 的 named_selection 参数。"
     ),
     "mesh": (
-        "comsol_mesh 的 size 1-9（5 左右日常够用）。局部细化可在 "
-        "comsol_python 里用 mesh.create('ftr1','Size') + selection。"
+        "全局尺寸：comsol_mesh action=size level=1..9（1 最细、5 正常、9 最粗），"
+        "或用 properties={hmax:0.005,hmin:0.0005,hgrad:1.3,hcurve:0.4}（会自动开 custom）。"
+        "2D 类型：FreeTri（三角）、FreeQuad（四边形）、Map（结构化，质量通常 1.0）。"
+        "3D：FreeTet、Sweep（扫掠，适合拉伸体）、Map。"
+        "局部细化：action=add feature_type=Size selection=[边/面编号] entity_dim=1/2，"
+        "再 properties={custom:'on',hmax:0.002}，工具会自动排到网格操作之前。"
+        "边界层：add BndLayer，再 add BndLayerProp parent=bl1 "
+        "properties={blnlayers:5,blstretch:1.2,inittype:'blhmin',blhmin:0.001}。"
+        "边分布：Distribution（numelem/elemratio/method=arithmetic|geometric）。"
+        "质量看 stats 的 min_quality/mean_quality：>0.3 好，0.1-0.3 一般，<0.01 要查原因。"
+        "做网格独立性时逐级加密（level 8/6/5/4），对比目标量变化。"
     ),
     "study": (
         "稳态：study.create('stat','Stationary')。瞬态：study.create('time','Transient')，"
@@ -1594,36 +1603,203 @@ def _to_java_value(value: Any) -> str:
 # --------------------------------------------------------------------------
 
 
+def _mesh_stats(m) -> dict[str, Any]:
+    def as_int(fn):
+        value = _safe(fn)
+        try:
+            return int(value)
+        except Exception:
+            return None
+
+    def as_float(fn):
+        value = _safe(fn)
+        try:
+            return round(float(value), 4)
+        except Exception:
+            return None
+
+    return {
+        "elements": as_int(m.getNumElem),
+        "vertices": as_int(m.getNumVertex),
+        "min_quality": as_float(m.getMinQuality),
+        "mean_quality": as_float(m.getMeanQuality),
+        "max_growth": as_float(m.getMaxGrowthRate),
+    }
+
+
+def _mesh_feature_list(m) -> list[dict[str, Any]]:
+    out = []
+    for t in _tags(m.feature()):
+        f = m.feature(t)
+        selection = None
+        try:
+            selection = [int(x) for x in f.selection().entities()]
+        except Exception:
+            pass
+        out.append(
+            {
+                "tag": t,
+                "type": _safe(lambda f=f: str(f.getType())),
+                "selection": selection,
+            }
+        )
+    return out
+
+
 @mcp.tool(
     description=(
-        "生成网格。component 为空时用第一个组件；mesh 为空时用 mesh1（不存在则创建）。"
-        "size 为 1-9 的自动网格密度（越大越细，0 表示不改），返回单元数与顶点数。"
+        "网格工具。action=list 查看特征树和统计；build 生成网格；size 设置全局尺寸"
+        "（level 1-9，1 最细 9 最粗；或用 properties 自定义 hmax/hmin/hgrad/hcurve）；"
+        "add 添加网格特征（FreeTri/FreeQuad/Map/Sweep/BndLayer/Size/Distribution/Refine/Import）；"
+        "update 改属性或选择；remove 删除；stats 只看统计和质量。"
+        "局部细化：add feature_type=Size，selection 传实体编号，entity_dim 传维度；"
+        "边界层：先 add BndLayer，再 add BndLayerProp 且 parent 指向 BndLayer 的 tag。"
+        "Size/Distribution 会自动排到网格操作之前。结果含单元数、顶点数、最小/平均质量。"
     )
 )
-def comsol_mesh(component: str = "", mesh: str = "", size: int = 0) -> str:
+def comsol_mesh(
+    action: str = "build",
+    component: str = "",
+    mesh: str = "",
+    size: int = 0,
+    level: int = 0,
+    tag: str = "",
+    feature_type: str = "",
+    properties: dict | None = None,
+    selection: list[int] | None = None,
+    entity_dim: int = 0,
+    parent: str = "",
+) -> str:
     def job():
         model = _need_model()
         j = model.java
-        ctag = component or (_tags(j.modelNode())[0] if _tags(j.modelNode()) else None)
-        if not ctag:
-            raise RuntimeError("模型里没有组件。")
+        ctag = component or _first_component(j)
         comp = j.modelNode(ctag)
         if not _tags(comp.mesh()):
             comp.mesh().create("mesh1")
         mtag = mesh or _tags(comp.mesh())[0]
         m = comp.mesh(mtag)
-        if size:
-            m.autoMeshSize(int(size))
-        t0 = time.time()
-        m.run()
-        return {
-            "component": ctag,
-            "mesh": mtag,
-            "size_level": size or None,
-            "elements": _safe(m.getNumElem),
-            "vertices": _safe(m.getNumVertex),
-            "elapsed_s": round(time.time() - t0, 2),
-        }
+        action_lower = action.lower()
+        geom_tag = _tags(comp.geom())[0] if _tags(comp.geom()) else "geom1"
+        level_value = int(level or size or 0)
+
+        if action_lower == "list":
+            return {
+                "component": ctag,
+                "mesh": mtag,
+                "features": _mesh_feature_list(m),
+                "stats": _mesh_stats(m),
+            }
+
+        if action_lower == "stats":
+            return {"component": ctag, "mesh": mtag, "stats": _mesh_stats(m)}
+
+        if action_lower == "size":
+            feats = _tags(m.feature())
+            if "size" not in feats:
+                raise RuntimeError("找不到默认尺寸特征 size，先 build 一次。")
+            feat = m.feature("size")
+            if level_value:
+                feat.set("hauto", _jint(level_value))
+            if properties:
+                if any(k in properties for k in ("hmax", "hmin", "hgrad", "hcurve", "hnarrow")):
+                    feat.set("custom", "on")
+                _set_props(feat, properties)
+            return {
+                "mesh": mtag,
+                "level": level_value or None,
+                "properties_set": list(properties or {}),
+                "hint": "改完用 action=build 重新生成。",
+            }
+
+        if action_lower == "add":
+            if not feature_type:
+                raise ValueError(
+                    "add 需要 feature_type，例如 FreeTri/FreeQuad/Map/Sweep/BndLayer/Size/Distribution。"
+                )
+            ftype = feature_type
+            new_tag = tag or f"{ftype.lower()[:6]}_{len(_tags(m.feature())) + 1}"
+            if parent:
+                feat = m.feature(parent).create(new_tag, ftype)
+            else:
+                feat = m.create(new_tag, ftype)
+
+            if selection:
+                dim = int(entity_dim) if entity_dim else 0
+                if not dim:
+                    gdim = _geometry_dim(j, ctag, geom_tag) if _tags(comp.geom()) else 3
+                    dim = gdim
+                feat.selection().geom(geom_tag, _jint(dim))
+                feat.selection().set([int(x) for x in selection])
+
+            _set_props(feat, properties)
+
+            moved = False
+            if not parent and ftype in ("Size", "Distribution", "CornerRefinement"):
+                try:
+                    grid_types = {"FreeTri", "FreeQuad", "FreeTet", "FreeHex", "Map", "Sweep", "BndLayer"}
+                    idx = len(_tags(m.feature()))
+                    for i, t in enumerate(_tags(m.feature())):
+                        if str(m.feature(t).getType()) in grid_types:
+                            idx = i
+                            break
+                    m.feature().move(new_tag, idx)
+                    moved = True
+                except Exception:
+                    pass
+
+            return {
+                "mesh": mtag,
+                "feature": new_tag,
+                "type": ftype,
+                "moved_before_grid": moved,
+                "features": _mesh_feature_list(m),
+            }
+
+        if action_lower == "update":
+            if not tag:
+                raise ValueError("update 需要 tag。")
+            feat = m.feature(parent).feature(tag) if parent else m.feature(tag)
+            if selection is not None:
+                dim = int(entity_dim) if entity_dim else 0
+                if not dim:
+                    gdim = _geometry_dim(j, ctag, geom_tag) if _tags(comp.geom()) else 3
+                    dim = gdim
+                feat.selection().geom(geom_tag, _jint(dim))
+                feat.selection().set([int(x) for x in selection])
+            _set_props(feat, properties)
+            return {
+                "mesh": mtag,
+                "feature": tag,
+                "properties_set": list(properties or {}),
+                "selection": _safe(lambda: [int(x) for x in feat.selection().entities()]),
+            }
+
+        if action_lower in ("remove", "delete"):
+            if not tag:
+                raise ValueError("remove 需要 tag。")
+            if parent:
+                m.feature(parent).feature().remove(tag)
+            else:
+                m.feature().remove(tag)
+            return {"mesh": mtag, "removed": tag, "features": _mesh_feature_list(m)}
+
+        if action_lower == "build":
+            if level_value:
+                m.autoMeshSize(level_value)
+            t0 = time.time()
+            m.run()
+            return {
+                "component": ctag,
+                "mesh": mtag,
+                "level": level_value or None,
+                "stats": _mesh_stats(m),
+                "elapsed_s": round(time.time() - t0, 2),
+            }
+
+        raise ValueError(
+            f"未知 action：{action}，可用：list/build/size/add/update/remove/stats"
+        )
 
     try:
         return _json(WORKER.call(job, timeout=1800))

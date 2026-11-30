@@ -51,6 +51,7 @@ python tests\smoke_test.py
 python tests\modeling_test.py
 python tests\full_test.py
 python tests\edge_test.py
+python tests\mesh_test.py
 ```
 
 Each test starts its own COMSOL server on a random port and cleans up after itself.
@@ -146,7 +147,7 @@ except protocol messages.
 | `comsol_material` | Materials from built-in presets (copper/aluminum/steel/silicon/water/air) or custom properties |
 | `comsol_params` | Read or set global parameters (`200[A]`, `1.5[mm]`, ...) |
 | `comsol_sweep` | Add a parametric sweep (parameter names + value lists, units inferred) |
-| `comsol_mesh` | Build the mesh, optional density level 1–9 |
+| `comsol_mesh` | Mesh sequences: feature tree, global size levels, local `Size` refinement, FreeTri/FreeQuad/Map/Sweep, boundary layers, quality stats |
 | `comsol_solve` | Run a study, foreground or background |
 | `comsol_eval` | Evaluate an expression, return min/max/mean |
 | `comsol_plot` | Render a surface plot of any expression and export PNG |
@@ -231,6 +232,11 @@ Useful Java API entry points:
 
 The 0.3.0 release went through a three-perspective review (user / designer / engineer).
 See [docs/SELF-CHECK.md](docs/SELF-CHECK.md) for the checklist and what was fixed.
+
+## Docs
+
+- [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — meshing handbook: size levels, element types, local refinement, boundary layers, quality, mesh independence
+- [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — user / designer / engineer review behind 0.4.0
 
 ## Disclaimer
 

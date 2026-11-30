@@ -116,7 +116,8 @@ def main():
     )
 
     mesh = call("comsol_mesh", size=5)
-    check("mesh", (mesh.get("elements") or 0) > 0, f"elements={mesh.get('elements')}")
+    mesh_elems = (mesh.get("stats") or {}).get("elements") or 0
+    check("mesh", mesh_elems > 0, f"elements={mesh_elems}")
 
     diag = call("comsol_diagnose")
     check("diagnose clean", diag.get("ok") is True, f"checks={diag.get('checks')}")
