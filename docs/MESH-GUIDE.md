@@ -71,6 +71,52 @@ comsol_mesh(action="size", properties={
 | `Sweep` | 拉伸体、管、柱（先划源面再扫掠） |
 | `Map` | 规则六面体区域 |
 
+### 3D 实测：R=0.03 m、H=0.1 m 的圆柱
+
+| 网格 | 单元数 | 最小质量 | 平均质量 |
+|---|---|---|---|
+| FreeTet level 6 | 1343 | 0.288 | 0.725 |
+| FreeTet level 5 | 4524 | 0.220 | 0.703 |
+| FreeTet level 4 | 9165 | 0.260 | 0.694 |
+| FreeTet level 3 | 27808 | 0.253 | 0.681 |
+| Sweep hex 5 层 | 225 | 0.343 | 0.511 |
+| **Sweep hex 10 层** | 450 | **0.589** | **0.866** |
+| Sweep hex 20 层 | 900 | 0.523 | 0.767 |
+| Sweep hex 40 层 | 1800 | 0.315 | 0.462 |
+| Sweep hex level 6、10 层 | 210 | 0.623 | 0.791 |
+| Sweep hex level 4、10 层 | 600 | 0.509 | 0.820 |
+| **Sweep prism 10 层** | 880 | **0.693** | **0.866** |
+
+结论：
+
+- **六面体质量最高**，但层数要和源面单元尺寸匹配。H=0.1、底面边长约 0.01 时，10 层（层高 0.01）最佳；5 层单元太扁、40 层太薄，质量都下降。
+- **棱柱（prism）质量最好**，圆形截面天然适合「三角形源面 + 扫掠」。
+- 四面体最灵活，但圆柱曲面上最小质量只有 0.22–0.29，加密改善有限。
+- `FreeHex` 在纯 CAD 实体上不可用（报「在这个情景中不能创建本操作」），需要导入网格或改用 Sweep。
+
+用工具调用：
+
+```
+comsol_mesh(action="add", feature_type="Sweep", tag="swe1",
+            selection=[3], entity_dim=2, selection_name="sourceface",
+            properties={"element": "hex"})      # 或 "prism"
+comsol_mesh(action="add", feature_type="Distribution", tag="dis1",
+            parent="swe1", properties={"numelem": 10})
+comsol_mesh(action="build")
+```
+
+源面选一个端面（圆柱底面是边界 3），扫掠方向自动指向对面。
+
+用 `comsol_python` 时的两个坑：选择名是 `sourceface`（不是 `face`），
+单元类型属性是 `element`（不是 `elemtype`）：
+
+```python
+swe.selection('sourceface').set([3])
+swe.set('element', 'hex')
+d = swe.create('dis1', 'Distribution')
+d.set('numelem', jpype.JInt(10))
+```
+
 切换类型要删掉旧的网格操作：
 
 ```

@@ -1667,6 +1667,8 @@ def _mesh_feature_list(m) -> list[dict[str, Any]]:
         "update 改属性或选择；remove 删除；stats 只看统计和质量。"
         "局部细化：add feature_type=Size，selection 传实体编号，entity_dim 传维度；"
         "边界层：先 add BndLayer，再 add BndLayerProp 且 parent 指向 BndLayer 的 tag。"
+        "Sweep 的源面要传 selection_name='sourceface' 和 entity_dim=2（3D），"
+        "层数用 parent=swe 的 Distribution 特征设置 numelem。"
         "Size/Distribution 会自动排到网格操作之前。结果含单元数、顶点数、最小/平均质量。"
     )
 )
@@ -1682,6 +1684,7 @@ def comsol_mesh(
     selection: list[int] | None = None,
     entity_dim: int = 0,
     parent: str = "",
+    selection_name: str = "",
 ) -> str:
     def job():
         model = _need_model()
@@ -1742,8 +1745,9 @@ def comsol_mesh(
                 if not dim:
                     gdim = _geometry_dim(j, ctag, geom_tag) if _tags(comp.geom()) else 3
                     dim = gdim
-                feat.selection().geom(geom_tag, _jint(dim))
-                feat.selection().set([int(x) for x in selection])
+                sel = feat.selection(selection_name) if selection_name else feat.selection()
+                sel.geom(geom_tag, _jint(dim))
+                sel.set([int(x) for x in selection])
 
             _set_props(feat, properties)
 
@@ -1778,8 +1782,9 @@ def comsol_mesh(
                 if not dim:
                     gdim = _geometry_dim(j, ctag, geom_tag) if _tags(comp.geom()) else 3
                     dim = gdim
-                feat.selection().geom(geom_tag, _jint(dim))
-                feat.selection().set([int(x) for x in selection])
+                sel = feat.selection(selection_name) if selection_name else feat.selection()
+                sel.geom(geom_tag, _jint(dim))
+                sel.set([int(x) for x in selection])
             _set_props(feat, properties)
             return {
                 "mesh": mtag,

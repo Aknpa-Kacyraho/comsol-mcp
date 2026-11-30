@@ -134,6 +134,48 @@ def main():
     bl_stats = stats_of(bl_build)
     check("bndlayer mesh", (bl_stats.get("elements") or 0) > n_local, f"elements={bl_stats.get('elements')}")
 
+    # 3D Sweep：圆柱六面体，源面走命名选择 sourceface
+    call("comsol_open", new=True, name="sweep3d")
+    call("comsol_params", values={"R": "0.03[m]", "H": "0.1[m]"})
+    call(
+        "comsol_geometry",
+        action="create",
+        feature_type="Cylinder",
+        tag="cyl1",
+        properties={"r": "R", "h": "H", "pos": [0, 0, 0]},
+    )
+    call("comsol_geometry", action="run")
+    call("comsol_mesh", action="build", level=5)
+    call("comsol_mesh", action="remove", tag="ftet1")
+    sweep = call(
+        "comsol_mesh",
+        action="add",
+        feature_type="Sweep",
+        tag="swe1",
+        selection=[3],
+        entity_dim=2,
+        selection_name="sourceface",
+        properties={"element": "hex"},
+    )
+    check("sweep added", sweep.get("feature") == "swe1")
+    call(
+        "comsol_mesh",
+        action="add",
+        feature_type="Distribution",
+        tag="dis1",
+        parent="swe1",
+        properties={"numelem": 10},
+    )
+    sweep_build = call("comsol_mesh", action="build")
+    sweep_stats = stats_of(sweep_build)
+    n_sweep = sweep_stats.get("elements") or 0
+    check("sweep hex mesh", 400 <= n_sweep <= 500, f"elements={n_sweep}")
+    check(
+        "sweep quality",
+        (sweep_stats.get("min_quality") or 0) > 0.5,
+        f"minq={sweep_stats.get('min_quality')}",
+    )
+
     bad = call("comsol_mesh", action="nonsense")
     check("bad mesh action", "error" in bad)
 
