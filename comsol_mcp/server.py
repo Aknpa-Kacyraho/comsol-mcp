@@ -790,6 +790,19 @@ def _geometry_dim(j, component: str, geometry: str) -> int:
         return 3
 
 
+def _set_geometry_props(feat, properties: dict | None) -> list[str]:
+    """几何属性写入；布尔运算的 input/input2 走 selection，不能直接 set。"""
+    props = dict(properties or {})
+    changed: list[str] = []
+    for key in ("input", "input2"):
+        if key in props:
+            values = props.pop(key)
+            feat.selection(key).set([str(v) for v in values])
+            changed.append(key)
+    changed.extend(_set_props(feat, props))
+    return changed
+
+
 @mcp.tool(
     description=(
         "通用几何工具。action=list 列出现有几何和特征；create 新建特征"
@@ -846,7 +859,7 @@ def comsol_geometry(
                 raise ValueError("create 需要 feature_type，例如 Block。")
             feature_tag = tag or f"{feature_type.lower()}_{len(_tags(g.feature())) + 1}"
             feat = g.create(feature_tag, feature_type)
-            changed = _set_props(feat, properties)
+            changed = _set_geometry_props(feat, properties)
             return {
                 "created": feature_tag,
                 "feature_type": feature_type,
@@ -859,7 +872,7 @@ def comsol_geometry(
             if not tag:
                 raise ValueError("update 需要 tag。")
             feat = g.feature(tag)
-            changed = _set_props(feat, properties)
+            changed = _set_geometry_props(feat, properties)
             return {"updated": tag, "properties_set": changed}
 
         if action_lower in ("delete", "remove"):

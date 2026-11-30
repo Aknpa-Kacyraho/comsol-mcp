@@ -221,8 +221,9 @@ flux.set('q0', '1e4[W/m^2]')
 
 ## 文档
 
+- [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — 建模全流程速查：参数、几何、布尔、选择、材料、物理场、研究
 - [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — 网格手册：尺寸等级、单元类型、局部细化、边界层、质量判断、网格独立性
-- [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — 0.4.0 的用户 / 设计师 / 工程师自检
+- [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — 用户 / 设计师 / 工程师自检
 
 ## 免责声明
 
