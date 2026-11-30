@@ -238,6 +238,7 @@ See [docs/SELF-CHECK.md](docs/SELF-CHECK.md) for the checklist and what was fixe
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — end-to-end modeling checklist: parameters, geometry, booleans, selections, materials, physics, studies
 - [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — meshing handbook: size levels, element types, local refinement, boundary layers, quality, mesh independence
 - [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — user / designer / engineer review
+- [examples/](examples/) — runnable scripts: server startup, open model in Desktop, graded 2D mesh
 
 ## Disclaimer
 
