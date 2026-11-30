@@ -219,6 +219,12 @@ flux.set('q0', '1e4[W/m^2]')
 0.3.0 经过了用户 / 设计师 / 工程师三视角检查，清单和修复记录见
 [docs/SELF-CHECK.md](docs/SELF-CHECK.md)。
 
+## 官方文档
+
+- [多物理场仿真百科](https://cn.comsol.com/multiphysics)
+- [网格划分和细化](https://cn.comsol.com/multiphysics/mesh-refinement)
+- [产品文档](https://cn.comsol.com/documentation/)
+
 ## 文档
 
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — 建模全流程速查：参数、几何、布尔、选择、材料、物理场、研究

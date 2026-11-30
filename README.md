@@ -233,6 +233,12 @@ Useful Java API entry points:
 The 0.3.0 release went through a three-perspective review (user / designer / engineer).
 See [docs/SELF-CHECK.md](docs/SELF-CHECK.md) for the checklist and what was fixed.
 
+## Official docs
+
+- [COMSOL multiphysics encyclopedia](https://cn.comsol.com/multiphysics)
+- [Mesh refinement](https://cn.comsol.com/multiphysics/mesh-refinement)
+- [Product documentation](https://cn.comsol.com/documentation/)
+
 ## Docs
 
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — end-to-end modeling checklist: parameters, geometry, booleans, selections, materials, physics, studies
