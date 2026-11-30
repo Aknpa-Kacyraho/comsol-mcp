@@ -9,9 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import jpype  # noqa: E402
+import jpype
 
-from comsol_mcp.session import DEFAULT_PORT, connect, ensure_server  # noqa: E402
+from comsol_mcp.session import DEFAULT_PORT, connect, ensure_server
 
 # ---------------- 参数 ----------------
 L, H = 10.0, 5.0                     # 矩形
