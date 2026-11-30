@@ -146,6 +146,40 @@ comsol_mesh(action="build")
 想按坐标找边/面，先用 `comsol_selection` 建 Box 选择，再把选择绑到 Size 上
 （Size 的 selection 目前支持编号；命名选择需要用 `comsol_python` 绑定）。
 
+### 案例：矩形中心圆加密
+
+0.1×0.1 的矩形，中心 R=0.02 的圆，要求圆内细、远离圆逐渐变粗。
+
+1. 画矩形和圆（圆在矩形内会自动分成 2 个域）；
+2. 全局尺寸设粗：`comsol_mesh(action="size", level=6)`；
+3. 用 Box 选择圆心域，给它单独加 Size：
+
+```
+comsol_selection(action="create", tag="sel_core", selection_type="Box",
+                 entity_dim=2, box=[0.04, 0.06, 0.04, 0.06])
+comsol_mesh(action="add", feature_type="Size", tag="size_core",
+            selection=[2], entity_dim=2,
+            properties={"custom": "on", "hmax": 0.002,
+                        "hmin": 0.0005, "hgrad": 1.2})
+comsol_mesh(action="build")
+```
+
+Box 选择域时 `condition` 用 `intersects`（默认），用 `inside` 会选不到跨出框的圆。
+
+实测（`hgrad=1.2`，平均三角形最长边）：
+
+| 圆内 hmax | 总单元 | 圆内边长 | 3R 外边长 | 最小质量 | 平均质量 |
+|---|---|---|---|---|---|
+| 0.004 | 644 | 0.0037 | 0.0097 | 0.785 | 0.959 |
+| 0.002 | 1880 | 0.0018 | 0.0091 | 0.652 | 0.952 |
+| 0.001 | 5642 | 0.0009 | 0.0092 | 0.538 | 0.964 |
+
+圆内尺寸缩小 4 倍，总单元从 644 涨到 5642，远处尺寸几乎不变（约 0.009），
+说明局部细化不会把整个模型一起拖慢。
+
+只希望在圆周附近加密、圆内中心不必那么细时，把 Size 选到圆边界
+（`entity_dim=1`）而不是圆域，靠 `hgrad` 向外扩散即可。
+
 ## 5. 边界层
 
 流体、传热、电磁的壁面附近通常要边界层网格：
