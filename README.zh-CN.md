@@ -186,6 +186,15 @@ COMSOL 支持 client–server 模式：server 持有模型，Desktop 只是客�
 
 > 不想共享也没关系：跳过 Desktop，MCP 独立打开 `.mph`，保存后你重新打开即可。
 
+## 示例
+
+- `examples/heat_transfer_2d.py`：直接使用 MPh API 的最小热传导脚本。
+- `examples/plate_with_holes.py`：走 MCP 工具层的完整示例（带双孔板、命名选择、`comsol_study`、后台求解 `job_id` 轮询、PNG、保存）。已在 COMSOL 6.4 验证。
+
+```powershell
+python examples\plate_with_holes.py
+```
+
 ## 逃生舱示例
 
 25 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
@@ -214,6 +223,9 @@ flux.set('q0', '1e4[W/m^2]')
 | `COMSOL_PORT` | `2036` | 默认 server 端口 |
 | `COMSOL_MCP_HOME` | 当前目录 | `logs/`、`out/` 的存放位置 |
 | `COMSOL_MCP_IDLE_TIMEOUT` | `1800` | 空闲多少秒后自动退出；`0` 表示禁用。防止客户端断开后进程堆积。 |
+| `COMSOL_MCP_MAX_PENDING` | `32` | Worker 队列上限；超过后快速返回 `WORKER_OVERLOADED`。 |
+| `COMSOL_MCP_LOG_MAX_BYTES` | `5242880` | `logs/comsol-mcp.log` 达到该大小后轮转。 |
+| `COMSOL_MCP_LOG_BACKUPS` | `3` | 保留的轮转日志份数。 |
 
 ## 已知限制
 

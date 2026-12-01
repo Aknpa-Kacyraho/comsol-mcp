@@ -200,6 +200,12 @@ Edits made through MCP now appear in the Desktop tree as they happen.
 python examples\heat_transfer_2d.py
 ```
 
+`examples/plate_with_holes.py` goes through the **MCP tool layer**: geometry with two holes, named selections, `comsol_study`, a background solve with `job_id` polling, PNG export, and a checked save. Verified on COMSOL 6.4.
+
+```powershell
+python examples\plate_with_holes.py
+```
+
 ## Escape hatch
 
 Anything the 25 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
@@ -228,6 +234,9 @@ Useful Java API entry points:
 | `COMSOL_PORT` | `2036` | Default server port |
 | `COMSOL_MCP_HOME` | current directory | Where `logs/` and `out/` are written |
 | `COMSOL_MCP_IDLE_TIMEOUT` | `1800` | Exit after this many idle seconds; `0` disables. Prevents stale processes piling up when a client disconnects. |
+| `COMSOL_MCP_MAX_PENDING` | `32` | Maximum queued worker tasks; further calls fail fast with `WORKER_OVERLOADED`. |
+| `COMSOL_MCP_LOG_MAX_BYTES` | `5242880` | Rotate `logs/comsol-mcp.log` at this size. |
+| `COMSOL_MCP_LOG_BACKUPS` | `3` | Number of rotated log files to keep. |
 
 ## Limitations
 

@@ -29,22 +29,60 @@ import subprocess
 import threading
 import time
 import traceback
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
 BASE = Path(os.environ.get("COMSOL_MCP_HOME", Path.cwd())).resolve()
 LOG_DIR = BASE / "logs"
 OUT_DIR = BASE / "out"
-LOG_DIR.mkdir(parents=True, exist_ok=True)
-OUT_DIR.mkdir(parents=True, exist_ok=True)
+for _directory in (LOG_DIR, OUT_DIR):
+    try:
+        _directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # 目录不可写时仍允许 MCP server 启动；具体工具会返回明确的写入错误
+        pass
 
-logging.basicConfig(
-    filename=str(LOG_DIR / "comsol-mcp.log"),
-    level=logging.INFO,
-    encoding="utf-8",
-    format="%(asctime)s %(levelname)s %(message)s",
+LOG_FILE = LOG_DIR / "comsol-mcp.log"
+LOG_MAX_BYTES = max(
+    1024, int(os.environ.get("COMSOL_MCP_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
 )
+LOG_BACKUPS = max(1, int(os.environ.get("COMSOL_MCP_LOG_BACKUPS", "3")))
+_LOG_FORMAT = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("comsol-mcp")
+log.setLevel(logging.INFO)
+log.propagate = False
+
+
+def _log_target(handler) -> str:
+    return os.path.normcase(os.path.abspath(getattr(handler, "baseFilename", "")))
+
+
+def _install_log_handler() -> logging.Handler:
+    """安装轮转日志；只作用于 comsol-mcp logger，失败时不阻塞服务启动。"""
+    target = os.path.normcase(os.path.abspath(str(LOG_FILE)))
+    for handler in log.handlers:
+        if isinstance(handler, RotatingFileHandler) and _log_target(handler) == target:
+            return handler
+    try:
+        handler = RotatingFileHandler(
+            LOG_FILE,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUPS,
+            encoding="utf-8",
+        )
+        handler.setFormatter(_LOG_FORMAT)
+        log.addHandler(handler)
+        return handler
+    except Exception:
+        # 日志文件不可写时，业务继续运行；不要让日志初始化拖垮 MCP server
+        fallback = logging.NullHandler()
+        log.addHandler(fallback)
+        return fallback
+
+
+LOG_HANDLER = _install_log_handler()
+log.info("COMSOL MCP starting; base=%s; log=%s", BASE, LOG_FILE)
 
 # COMSOL 安装根目录：优先环境变量，其次通过 mph 自动发现注册表里的安装
 def _comsol_root() -> Path | None:
@@ -246,6 +284,7 @@ class Worker:
                     error_text = f"{type(exc).__name__}: {exc}"
                     box["error"] = exc
                     box["traceback"] = traceback.format_exc()
+                    log.warning("Worker task %s (%s) failed: %s", task_id, operation, error_text)
                 finally:
                     finished = time.time()
                     result = box.get("result")
@@ -308,6 +347,7 @@ class Worker:
         except queue.Full:
             with self._lock:
                 self._pending = max(0, self._pending - 1)
+            log.warning("Worker queue full (pending=%s); rejecting %s", self._pending, task["operation"])
             raise WorkerOverloaded(self._pending) from None
 
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -318,6 +358,12 @@ class Worker:
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    log.warning(
+                        "Task %s (%s) timed out after %ss; still running",
+                        task_id,
+                        task["operation"],
+                        timeout,
+                    )
                     raise TaskTimeout(task_id, task["operation"], timeout or 0)
                 wait = min(wait, remaining)
             done.wait(wait)
@@ -341,6 +387,7 @@ class Worker:
         except queue.Full:
             with self._lock:
                 self._pending = max(0, self._pending - 1)
+            log.warning("Worker queue full (pending=%s); rejecting submit %s", self._pending, task["operation"])
             raise WorkerOverloaded(self._pending) from None
         return task_id
 
@@ -488,13 +535,16 @@ def _rebind_model(stale):
             if _safe(lambda m=m: m.name()) == stale_name
         ]
     if len(matches) == 1:
+        log.warning("Model %s was stale; rebound to tag %s", stale_name, _model_tag(matches[0]))
         return matches[0]
     if len(matches) > 1:
         tags = [_model_tag(m) for m in matches]
+        log.warning("Model %s is ambiguous; candidates=%s", stale_name, tags)
         raise RuntimeError(
             f"MODEL_AMBIGUOUS：会话里有多个同名模型 {stale_name}（tag={tags}）。"
             "先用 comsol_use 指定其中一个。"
         )
+    log.warning("Model %s is stale and could not be rebound", stale_name or stale_tag or "?")
     raise RuntimeError(
         f"MODEL_STALE：当前模型 {stale_name or stale_tag or '?'} 已不在 COMSOL 会话中。"
         "可能被 Desktop 关闭或卸载了；用 comsol_open 重新打开。"
@@ -709,6 +759,7 @@ def comsol_start(port: int = DEFAULT_PORT, cores: int = 0, version: str = "") ->
 def comsol_stop(stop_server: bool = True) -> str:
     def job():
         global CLIENT, MODEL
+        log.info("COMSOL stop requested; stop_server=%s", stop_server)
         info: dict[str, Any] = {}
         if CLIENT is not None:
             try:
@@ -750,6 +801,7 @@ def comsol_stop(stop_server: bool = True) -> str:
             "COMSOL 连接已释放；本 MCP 进程的 JVM 无法重启，"
             "需要重新连接请重启 comsol MCP 服务。"
         )
+        log.info("COMSOL client released; stop_server_info=%s", info)
         return info
 
     try:
@@ -915,6 +967,7 @@ def comsol_save(path: str = "", backup: bool = True) -> str:
                 shutil.copy2(target, backup_path)
             except Exception as exc:
                 code = "BACKUP_FAILED"
+                log.warning("Save backup failed: target=%s error=%s", target, str(exc)[:300])
                 return {
                     "ok": False,
                     "error_code": code,
@@ -931,6 +984,9 @@ def comsol_save(path: str = "", backup: bool = True) -> str:
             model.java.save(str(target))
         except Exception as exc:
             code = _save_error_code(exc)
+            log.warning(
+                "Save failed: code=%s target=%s error=%s", code, target, str(exc)[:300]
+            )
             return {
                 "ok": False,
                 "error_code": code,
@@ -948,6 +1004,7 @@ def comsol_save(path: str = "", backup: bool = True) -> str:
             }
         if not target.exists() or target.stat().st_size <= 0:
             code = "SAVE_VERIFY_FAILED"
+            log.warning("Save verify failed: target=%s", target)
             return {
                 "ok": False,
                 "error_code": code,
@@ -961,6 +1018,12 @@ def comsol_save(path: str = "", backup: bool = True) -> str:
                 "hint": _save_hint(code),
             }
         _refresh_state()
+        log.info(
+            "Saved model to %s (%s bytes, backup=%s)",
+            target,
+            target.stat().st_size,
+            backup_path,
+        )
         return {
             "ok": True,
             "saved": str(target),

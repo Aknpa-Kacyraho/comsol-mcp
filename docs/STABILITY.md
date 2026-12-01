@@ -161,7 +161,17 @@ and 空闲时间 > IDLE_TIMEOUT
 
 满足后用 `os._exit(0)` 退出，避免客户端遗弃后进程堆积。求解、建模、保存、排队任务期间都不会触发。
 
-## 7. 测试
+## 7. 日志
+
+- 使用 `RotatingFileHandler` 写 `logs/comsol-mcp.log`；默认单文件 5 MB、保留 3 份。
+- 只挂在 `comsol-mcp` logger 上（`propagate=False`），不把 mph/MCP SDK 的第三方日志混进来。
+- 环境变量：`COMSOL_MCP_LOG_MAX_BYTES`、`COMSOL_MCP_LOG_BACKUPS`。
+- 记录启动/停止、Worker 任务失败、超时、队列满、保存失败、模型重绑等事件。
+- 不记录模型内容、参数值或完整异常上下文；异常只保留截断摘要。
+- 日志文件不可写时回退到 `NullHandler`，不阻塞 MCP server 启动。
+- 测试可把上限设小（如 1024）来验证轮转。
+
+## 8. 测试
 
 ```powershell
 cd D:\Works\Codex\comsol-bridge
@@ -180,7 +190,7 @@ $env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
 - 保存备份、只读文件失败、原文件保留；
 - 模型失效 `MODEL_STALE`。
 
-## 8. 排查表
+## 9. 排查表
 
 | 现象 | 先看 | 处理 |
 |---|---|---|

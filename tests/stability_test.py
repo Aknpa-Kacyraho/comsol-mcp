@@ -6,10 +6,12 @@
 """
 
 import json
+import logging
 import os
 import sys
 import tempfile
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +20,8 @@ sys.path.insert(0, str(ROOT))
 HOME = Path(tempfile.mkdtemp(prefix="comsol-mcp-stability-"))
 os.environ["COMSOL_MCP_HOME"] = str(HOME)
 os.environ.setdefault("COMSOL_MCP_IDLE_TIMEOUT", "0")
+os.environ.setdefault("COMSOL_MCP_LOG_MAX_BYTES", "1024")
+os.environ.setdefault("COMSOL_MCP_LOG_BACKUPS", "2")
 
 import comsol_mcp.server as s
 
@@ -41,6 +45,38 @@ def check(label, condition, detail=""):
 
 def test_pure_logic():
     print("\n== pure logic ==")
+    # 日志文件不可写时应回退，而不是让 server 启动失败
+    old_file = s.LOG_FILE
+    for handler in list(s.log.handlers):
+        s.log.removeHandler(handler)
+        handler.close()
+    s.LOG_FILE = Path("Z:/missing/comsol-mcp.log")
+    try:
+        fallback = s._install_log_handler()
+        check("log failure falls back", isinstance(fallback, logging.NullHandler))
+    finally:
+        for handler in list(s.log.handlers):
+            s.log.removeHandler(handler)
+            handler.close()
+        s.LOG_FILE = old_file
+        s.LOG_HANDLER = s._install_log_handler()
+
+    handlers = [
+        h for h in s.log.handlers if isinstance(h, RotatingFileHandler)
+    ]
+    check("rotating log handler installed", len(handlers) == 1, str(handlers))
+    if handlers:
+        check(
+            "log rotation config",
+            handlers[0].maxBytes == s.LOG_MAX_BYTES
+            and handlers[0].backupCount == s.LOG_BACKUPS,
+            f"maxBytes={handlers[0].maxBytes} backups={handlers[0].backupCount}",
+        )
+    for _ in range(20):
+        s.log.info("rotation probe %s", "x" * 200)
+    rotated = sorted(p.name for p in s.LOG_DIR.glob("comsol-mcp.log*"))
+    check("log rotation produced backup", len(rotated) >= 2, str(rotated))
+
     check("save code: locked", s._save_error_code(Exception("文件已被其他模型锁定")) == "SAVE_LOCKED")
     check(
         "save code: permission",
