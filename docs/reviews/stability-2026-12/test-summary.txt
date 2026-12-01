@@ -1,0 +1,43 @@
+# v0.4.4 全量测试记录
+
+日期：2026-12-01
+环境：Windows 11，COMSOL 6.4，`.venv`，每个脚本独立进程/随机端口。
+
+命令：
+
+```powershell
+$tests = @("smoke_test","modeling_test","full_test","edge_test","mesh_test","boolean_test","stability_test")
+foreach ($t in $tests) {
+    .\.venv\Scripts\python.exe -u "tests\$t.py" *> "logs\test_$t.log"
+}
+```
+
+结果：
+
+| 测试 | 退出码 | 耗时 | 末尾 |
+|---|---|---|---|
+| smoke_test | 0 | 56.4s | all checks passed |
+| modeling_test | 0 | 54.3s | all checks passed |
+| full_test | 0 | 59.6s | all checks passed |
+| edge_test | 0 | 34.1s | all checks passed |
+| mesh_test | 0 | 37.8s | all checks passed |
+| boolean_test | 0 | 34.8s | all checks passed |
+| stability_test | 0 | 46.3s | all checks passed |
+
+静态检查：
+
+- `ruff check comsol_mcp tests examples`：All checks passed
+- `python -m py_compile comsol_mcp/server.py`：ok
+
+stability_test 覆盖：
+
+- watchdog：空闲退出、busy 阻止、近期活动阻止；
+- Worker 超时后任务继续完成；
+- 结构化错误 `error_code`；
+- 队列背压（maxsize=2，第 3 个拒绝，清空后恢复）；
+- 2D 带孔板完整建模 + `comsol_study` + 后台求解；
+- busy 0.00s 快速拒绝；
+- 保存备份、只读文件 `SAVE_PERMISSION_DENIED`、完整性字段；
+- 模型失效 `MODEL_STALE`。
+
+Desktop 锁探测：两种打开方式均未复现 `SAVE_LOCKED`，见 `round-3-lock-probe.md`。

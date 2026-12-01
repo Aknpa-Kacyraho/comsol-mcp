@@ -1,0 +1,194 @@
+# 稳定性与失败语义
+
+这份文档说明 COMSOL MCP 在异常情况下「会做什么、不会做什么」。它比 README 更细，目的是避免把「文件还在」误当成「内容完整」，或把「等待超时」误当成「任务失败」。
+
+## 1. 线程模型
+
+```text
+MCP 工具调用
+  └─ anyio 线程池
+       └─ WORKER.call(fn)          # 分配 task_id，排队
+            └─ comsol-worker       # 唯一接触 COMSOL Java API 的线程
+                 └─ mph / JPype / JVM
+```
+
+- 所有 JVM 调用都在 `comsol-worker` 上串行执行。
+- `comsol_status` 只读共享缓存，不碰 JVM，因此求解期间也能响应。
+- 不要用 `comsol_python` 从别的线程直接调 Java；它本身也走 Worker。
+
+## 2. 任务生命周期
+
+每个进入 Worker 的调用都有 `task_id`（`t0001` 递增）。`comsol_status` 返回：
+
+```json
+{
+  "worker": {
+    "alive": true,
+    "fatal": null,
+    "pending": 0,
+    "current": {"task_id": "t0012", "operation": "comsol_mesh", "elapsed_s": 1.2},
+    "recent_tasks": [
+      {"task_id": "t0011", "operation": "comsol_solve", "status": "succeeded",
+       "elapsed_s": 4.6, "error": null}
+    ]
+  }
+}
+```
+
+### 等待超时
+
+`TaskTimeout` 只表示**调用方不再等待**，不表示任务被取消：
+
+- 任务继续在 Worker 里执行；
+- 完成后写入 `recent_tasks`，`status` 为 `succeeded` 或 `failed`；
+- 错误结构包含 `error_code: TASK_TIMEOUT`、`task_id`、`hint`；
+- **不要因为超时重复提交同一个修改/保存/求解操作**，先查 `comsol_status`。
+
+### 队列上限
+
+`COMSOL_MCP_MAX_PENDING`（默认 32）限制待执行任务数。队列满时返回 `WORKER_OVERLOADED`，不会无限堆积。
+
+### Worker 死亡
+
+Worker 线程异常退出时：
+
+- 记录 `worker.fatal`；
+- 后续 `WORKER.call` 立即返回 `WORKER_FATAL`；
+- JVM 无法在本进程恢复，必须重启 MCP 服务。
+
+Java 调用**永久阻塞**时线程仍然 alive，只能从 `worker.current.elapsed_s` 看出来；当前版本不会强杀（会破坏 JVM 单线程约束）。
+
+## 3. 求解期间的 busy 语义
+
+求解（前台或后台）开始时原子占用槽位：
+
+```json
+{"busy": true, "job": "solve-20261201-125307", "job_status": "running"}
+```
+
+求解期间：
+
+- `comsol_status` 可读；
+- 其他所有经过 Worker 的工具（`comsol_inspect`、`comsol_eval`、`comsol_params`、`comsol_mesh`、`comsol_save`、`comsol_stop`……）快速返回：
+
+```json
+{
+  "error": "模型正忙（solve-...，已运行 42s）……",
+  "error_code": "MODEL_BUSY",
+  "retry_after_s": 30,
+  "job": "solve-..."
+}
+```
+
+这是**有意为之**：COMSOL Java API 的单线程约束下，排队等待只会让客户端挂几分钟；实时只读诊断也无法保证安全。未来的版本可以按工具能力分级，但 v0.4.4 不做。
+
+后台求解完成后：
+
+```json
+{"busy": false, "job_status": "completed",
+ "last_solve": {"ok": true, "result": {"job_id": "...", "study": "std1", "elapsed_s": 4.6}}}
+```
+
+## 4. 保存保护边界
+
+`comsol_save` 的顺序：
+
+1. 目标存在且 `backup=true`：`shutil.copy2` 复制到 `.bak-时间戳`（重名自动加序号）；
+2. 备份失败：**不执行保存**，返回 `BACKUP_FAILED`；
+3. 执行 `model.java.save(target)`；
+4. 校验目标存在且 `size > 0`。
+
+返回字段：
+
+| 字段 | 含义 |
+|---|---|
+| `ok` | 整体是否成功 |
+| `save_succeeded` | COMSOL save 调用是否返回成功 |
+| `backup_created` | 是否已生成备份 |
+| `backup` | 备份路径 |
+| `original_integrity_verified` | 旧文件内容是否被验证完整；当前**总是 false** |
+| `integrity_check` | `size_only`：只检查存在和非空 |
+| `error_code` | `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` / `SAVE_NO_SPACE` / `SAVE_FAILED` / `BACKUP_FAILED` / `SAVE_VERIFY_FAILED` |
+
+**边界说明：**
+
+- 本工具**不承诺原子保存**。COMSOL 直接写目标文件，写入中途失败可能留下部分内容。
+- 失败时 `original_integrity_verified=false` 是准确的：文件存在不代表旧内容完整。
+- 备份是保存前的完整旧版；失败后应保留备份，必要时用它恢复。
+- `backup=false` 会失去这层保护，只在明确知道目标可丢弃时使用。
+- 没有重新打开 `.mph` 做内容级验证；`size_only` 只排除空文件。
+
+### 真实锁冲突
+
+`SAVE_LOCKED` 的分类来自 COMSOL 异常文本（「已被其他模型锁定」等）。只读文件测试验证的是 `SAVE_PERMISSION_DENIED`，两者不是同一条件。
+
+2026-12-01 实际探测了两种场景：
+
+1. 独立 `comsol.exe` 打开 `out\热传导_带孔板.mph`，MCP 保存同一文件；
+2. `comsolmphclient -server localhost -port 2036 -open <同一文件>` 打开后，MCP 保存。
+
+两种场景下 COMSOL 6.4 **都允许保存**，未复现 `SAVE_LOCKED`。因此：
+
+- `SAVE_LOCKED` 的错误分类逻辑保留（异常文本匹配），但**不宣称已在真实 Desktop 场景验证**；
+- 曾观察到「文件已被其他模型锁定」的历史场景（Desktop 直接打开模型并编辑）可能依赖具体操作顺序/文件占用，当前没有稳定复现脚本；
+- 发布说明按「未验证」标注，避免夸大。
+
+记录：`docs/reviews/stability-2026-12/round-3-lock-probe.md`。
+
+## 5. 连接 / 模型生命周期
+
+| 状态 | 触发 | 行为 |
+|---|---|---|
+| `MODEL_STALE` | Desktop 关闭/卸载当前模型 | `_need_model` 按 tag→name 重新绑定；找不到则报错，提示 `comsol_open` |
+| `MODEL_AMBIGUOUS` | 会话里有多个同名模型 | 不静默选第一个，提示 `comsol_use` |
+| `CLIENT_DISCONNECTED` | 缓存断线且 ping 失败 | 明确要求重启 MCP；同进程不能重建 Client |
+| `WORKER_FATAL` | Worker 线程退出 | 后续调用立即失败；重启 MCP |
+| `stopped` | 手动 `comsol_stop` | 本进程不能再连；重启 MCP |
+| `connected=false` | `CLIENT.models()` 抛异常 | 保留旧缓存并记录 `disconnected_reason`；可能是临时异常，`comsol_start` 会先 ping 再决定 |
+
+`_refresh_state` 的 `connected=false` 是**保守标记**，不等于已经确认 Client 死亡。`comsol_status` 会同时给出 `disconnected_reason`。
+
+## 6. 空闲退出
+
+默认 30 分钟（`COMSOL_MCP_IDLE_TIMEOUT`，0 表示禁用）。退出条件：
+
+```text
+IDLE_TIMEOUT > 0
+and busy == false
+and WORKER.active() == false      # 无当前任务、无排队任务
+and 空闲时间 > IDLE_TIMEOUT
+```
+
+满足后用 `os._exit(0)` 退出，避免客户端遗弃后进程堆积。求解、建模、保存、排队任务期间都不会触发。
+
+## 7. 测试
+
+```powershell
+cd D:\Works\Codex\comsol-bridge
+$env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
+.\.venv\Scripts\python.exe -u tests\smoke_test.py
+.\.venv\Scripts\python.exe -u tests\stability_test.py
+```
+
+`stability_test.py` 覆盖：
+
+- watchdog 空闲/busy/近期活动；
+- Worker 超时后任务仍完成；
+- 结构化错误；
+- 2D 带孔板完整建模 + `comsol_study` + 后台求解；
+- busy 快速拒绝；
+- 保存备份、只读文件失败、原文件保留；
+- 模型失效 `MODEL_STALE`。
+
+## 8. 排查表
+
+| 现象 | 先看 | 处理 |
+|---|---|---|
+| 求解很久没返回 | `comsol_status.worker.current.elapsed_s` | 等待；不要重复提交 |
+| 调用超时 | `error_code=TASK_TIMEOUT` + `recent_tasks` | 任务可能仍在跑，查状态 |
+| 所有工具都 `MODEL_BUSY` | `busy/job/job_started` | 等求解结束；只有 status 可用 |
+| 保存失败 | `error_code` + `backup_created` | 关掉 Desktop 里的模型，或另存新文件 |
+| 原文件疑似损坏 | `backup` 路径 | 用备份恢复；不要继续覆盖 |
+| `MODEL_STALE` | `comsol_status.models` | `comsol_open` 重新打开 |
+| `WORKER_FATAL` / `CLIENT_DISCONNECTED` | `worker.fatal` / `disconnected_reason` | 重启 comsol MCP 服务 |
+| 进程突然消失 | `logs/comsol-mcp.log` | 检查是否被空闲退出或崩溃 |

@@ -52,6 +52,8 @@ python tests\modeling_test.py
 python tests\full_test.py
 python tests\edge_test.py
 python tests\mesh_test.py
+python tests\boolean_test.py
+python tests\stability_test.py
 ```
 
 Each test starts its own COMSOL server on a random port and cleans up after itself.
@@ -137,7 +139,7 @@ except protocol messages.
 | `comsol_stop` | Disconnect and optionally shut the server down |
 | `comsol_open` | Open a `.mph` file or create a new model |
 | `comsol_use` | Switch the active model when several are loaded |
-| `comsol_save` | Save or save-as, with automatic backups |
+| `comsol_save` | Save or save-as; copies a timestamped backup before writing and reports `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` instead of losing the original |
 | `comsol_inspect` | Structured model tree: parameters, geometry, physics, selections, materials, mesh, studies, results |
 | `comsol_geometry` | Create/update/delete/build geometry features: Block, Cylinder, Sphere, Rectangle, Circle, Import, booleans |
 | `comsol_physics` | Create physics interfaces and features, bind selections, set properties |
@@ -148,7 +150,8 @@ except protocol messages.
 | `comsol_params` | Read or set global parameters (`200[A]`, `1.5[mm]`, ...) |
 | `comsol_sweep` | Add a parametric sweep (parameter names + value lists, units inferred) |
 | `comsol_mesh` | Mesh sequences: feature tree, global size levels, local `Size` refinement, FreeTri/FreeQuad/Map/Sweep, boundary layers, quality stats |
-| `comsol_solve` | Run a study, foreground or background |
+| `comsol_study` | List/create studies and steps (Stationary/Transient/Eigenfrequency/Frequency), set step properties |
+| `comsol_solve` | Run a study, foreground or background; returns `job_id` and tracks running/completed/failed |
 | `comsol_eval` | Evaluate an expression, return min/max/mean |
 | `comsol_plot` | Render a surface plot of any expression and export PNG |
 | `comsol_export` | Export field values (with x/y/z coordinates) to CSV |
@@ -156,6 +159,18 @@ except protocol messages.
 | `comsol_python` | Execute Python against the COMSOL Java API |
 | `comsol_desktop` | Launch COMSOL Desktop and connect it to the running server |
 | `comsol_screenshot` | Capture the COMSOL window so the assistant can see the current UI |
+
+## Stability and failure semantics
+
+- All COMSOL Java calls go through one worker thread. Parallel tool calls queue; they never touch the JVM from another thread.
+- Long calls return a `task_id`; a client-side wait timeout means **still running**, not failed. `comsol_status` exposes `worker.current`, `worker.pending` and the last five tasks.
+- While a solve is running, only `comsol_status` is available. Other tools fail fast with `MODEL_BUSY` instead of hanging in the queue.
+- `comsol_save` copies a timestamped backup before writing. On failure it returns `save_succeeded`, `backup_created` and `original_integrity_verified`; a `true` file-exists check does not prove the old content is intact, so keep the backup.
+- `comsol_stop` releases the client, but the JVM cannot be re-created in the same process. Restart the MCP server to reconnect.
+- The idle watchdog exits only when `busy=false` **and** the worker queue is empty, so a long foreground solve is never killed.
+- `comsol_status` also reports worker liveness, the current task, and recent task results.
+
+Details and troubleshooting: [docs/STABILITY.md](docs/STABILITY.md).
 
 ## Live desktop sharing
 
@@ -187,7 +202,7 @@ python examples\heat_transfer_2d.py
 
 ## Escape hatch
 
-Anything the 24 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
+Anything the 25 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
 
 ```python
 ht = java.modelNode('comp1').physics('ht')

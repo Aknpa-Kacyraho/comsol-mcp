@@ -52,6 +52,8 @@ python tests\modeling_test.py
 python tests\full_test.py
 python tests\edge_test.py
 python tests\mesh_test.py
+python tests\boolean_test.py
+python tests\stability_test.py
 ```
 
 每个测试都会在随机端口起独立 server，跑完自动清理，不影响正在使用的 COMSOL。
@@ -131,7 +133,7 @@ python tests\mesh_test.py
 | `comsol_stop` | 断开并可选择关闭 server |
 | `comsol_open` | 打开 `.mph` 或新建模型 |
 | `comsol_use` | 多模型时切换当前操作对象 |
-| `comsol_save` | 保存/另存，自动备份 |
+| `comsol_save` | 保存/另存：写前复制带时间戳的备份；失败返回 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED`，不主动删除原文件 |
 | `comsol_inspect` | 模型结构树：参数、几何、物理场、选择、材料、网格、研究、结果 |
 | `comsol_geometry` | 通用几何：Block/Cylinder/Sphere/Rectangle/Circle/Import/布尔运算的增删改与构建 |
 | `comsol_physics` | 通用物理场：建接口、加特征、绑选择、设属性 |
@@ -142,7 +144,8 @@ python tests\mesh_test.py
 | `comsol_params` | 读写全局参数（支持 `200[A]`、`1.5[mm]`） |
 | `comsol_sweep` | 参数扫描（参数名 + 取值列表，自动推断单位） |
 | `comsol_mesh` | 网格：特征树、全局尺寸 1–9、局部 Size 细化、FreeTri/FreeQuad/Map/Sweep、边界层、质量统计 |
-| `comsol_solve` | 运行研究，支持后台模式 |
+| `comsol_study` | 研究：列出/新建研究步骤（稳态/瞬态/特征频率/频域），设置 `tlist`/`freq` 等属性 |
+| `comsol_solve` | 运行研究，支持后台模式；返回 `job_id` 并跟踪 running/completed/failed |
 | `comsol_eval` | 表达式求值，返回 min/max/mean |
 | `comsol_plot` | 任意表达式出表面图并导出 PNG |
 | `comsol_export` | 场量导出 CSV（含 x/y/z 坐标） |
@@ -150,6 +153,18 @@ python tests\mesh_test.py
 | `comsol_python` | 执行 Python，直接调 COMSOL Java API |
 | `comsol_desktop` | 启动 Desktop 并连到当前 server |
 | `comsol_screenshot` | 截 COMSOL 窗口，让 AI 看到当前界面 |
+
+## 稳定性与失败语义
+
+- 所有 COMSOL Java 调用走同一条 worker 线程；并发工具调用排队，不会从别的线程碰 JVM。
+- 长调用返回 `task_id`；客户端等待超时表示**仍在执行**，不是失败。`comsol_status` 的 `worker.current`、`worker.pending` 和最近 5 条任务可查结果。
+- 求解期间只有 `comsol_status` 可用；其他工具快速返回 `MODEL_BUSY`，不会在队列里挂几分钟。
+- `comsol_save` 写前复制带时间戳的备份。失败时返回 `save_succeeded`、`backup_created`、`original_integrity_verified`；文件存在不等于旧内容完整，请保留备份。
+- `comsol_stop` 只释放客户端；同一进程的 JVM 无法重建，要重连请重启 MCP 服务。
+- 空闲 watchdog 只在 `busy=false` 且 worker 队列为空时退出，不会杀正在前台求解的进程。
+- `comsol_status` 还会报告 worker 存活、当前任务和最近任务结果。
+
+详细边界和排查：[docs/STABILITY.md](docs/STABILITY.md)。
 
 ## 实时共享会话
 
@@ -173,7 +188,7 @@ COMSOL 支持 client–server 模式：server 持有模型，Desktop 只是客�
 
 ## 逃生舱示例
 
-24 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
+25 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
 
 ```python
 ht = java.modelNode('comp1').physics('ht')

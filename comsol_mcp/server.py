@@ -23,6 +23,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -62,6 +63,9 @@ COMSOL_ROOT = _comsol_root()
 DEFAULT_PORT = int(os.environ.get("COMSOL_PORT", "2036"))
 # 空闲多久后自动退出（秒）。0 表示禁用。避免客户端遗弃后进程堆积。
 IDLE_TIMEOUT = int(os.environ.get("COMSOL_MCP_IDLE_TIMEOUT", "1800"))
+# Worker 队列上限：求解期间客户端若疯狂重试，快速拒绝而不是无限堆积。
+MAX_PENDING = max(1, int(os.environ.get("COMSOL_MCP_MAX_PENDING", "32")))
+RECENT_TASKS = 20
 
 
 def _comsol_exe(name: str = "comsol.exe") -> Path:
@@ -93,6 +97,7 @@ mcp = MCPServer(
 
 STATE: dict[str, Any] = {
     "connected": False,
+    "connection_state": "disconnected",
     "host": None,
     "port": None,
     "version": None,
@@ -100,11 +105,14 @@ STATE: dict[str, Any] = {
     "current": None,
     "busy": False,
     "job": None,
+    "job_status": "idle",
     "job_started": None,
     "last_error": None,
     "last_solve": None,
     "started_by_us": False,
     "stopped": False,
+    "disconnected_reason": None,
+    "last_refresh": None,
 }
 STATE_LOCK = threading.Lock()
 
@@ -124,48 +132,235 @@ def _set(**kwargs: Any) -> None:
 # --------------------------------------------------------------------------
 
 
+def _op_name(fn) -> str:
+    """从闭包函数的 __qualname__ 取出外层工具名，状态里比 'job' 可读。"""
+    qualname = getattr(fn, "__qualname__", "") or ""
+    head = qualname.split(".")[0]
+    if head and not head.startswith("<") and head not in ("Worker", "_loop"):
+        return head
+    return getattr(fn, "__name__", "job")
+
+
+class TaskTimeout(TimeoutError):
+    """调用方等待超时，但任务仍在 Worker 里执行。"""
+
+    code = "TASK_TIMEOUT"
+
+    def __init__(self, task_id: str, operation: str, seconds: float) -> None:
+        self.task_id = task_id
+        self.operation = operation
+        self.hint = (
+            "任务仍在执行，不是执行失败；用 comsol_status 查看 worker.current/recent_tasks，"
+            "不要重复提交同一个操作。"
+        )
+        super().__init__(
+            f"任务 {task_id}（{operation}）等待 {seconds:.0f}s 超时；{self.hint}"
+        )
+
+
+class ModelBusy(RuntimeError):
+    """有求解/长任务占用 Worker，修改类调用快速失败。"""
+
+    code = "MODEL_BUSY"
+
+    def __init__(self, job: str, elapsed: float) -> None:
+        self.job = job
+        self.retry_after_s = 30
+        self.hint = "求解进行中；等 comsol_status 显示 busy=false 后再调用。"
+        super().__init__(
+            f"模型正忙（{job}，已运行 {elapsed:.0f}s）；{self.hint}"
+        )
+
+
+class WorkerOverloaded(RuntimeError):
+    """队列已满，拒绝新任务，避免超时重试把队列越堆越长。"""
+
+    code = "WORKER_OVERLOADED"
+
+    def __init__(self, pending: int) -> None:
+        self.pending = pending
+        super().__init__(
+            f"Worker 队列已满（{pending} 个待执行任务）；先等当前任务结束，"
+            "不要继续重试。"
+        )
+
+
+class WorkerDead(RuntimeError):
+    """Worker 线程已退出，JVM 无法在本进程恢复。"""
+
+    code = "WORKER_FATAL"
+
+    def __init__(self, detail: str = "") -> None:
+        self.hint = "COMSOL 调用线程已停止，本 MCP 进程无法恢复；请重启 comsol MCP 服务。"
+        super().__init__(f"COMSOL Worker 已停止{('：' + detail) if detail else ''}；{self.hint}")
+
+
 class Worker:
+    """单线程执行所有 COMSOL 调用，并提供可观测的任务状态。"""
+
     def __init__(self) -> None:
-        self._queue: queue.Queue = queue.Queue()
+        self._queue: queue.Queue = queue.Queue(maxsize=MAX_PENDING)
+        self._lock = threading.Lock()
+        self._seq = 0
+        self._pending = 0
+        self._current: dict[str, Any] | None = None
+        self._recent: list[dict[str, Any]] = []
+        self._fatal: str | None = None
         self._thread = threading.Thread(
             target=self._loop, name="comsol-worker", daemon=True
         )
         self._thread.start()
 
-    def _loop(self) -> None:
-        while True:
-            item = self._queue.get()
-            if item is None:
-                return
-            fn, box, done = item
-            try:
-                box["result"] = fn()
-            except BaseException as exc:
-                box["error"] = exc
-                box["traceback"] = traceback.format_exc()
-            finally:
-                done.set()
+    def _new_task(self, operation: str) -> tuple[str, dict[str, Any]]:
+        with self._lock:
+            self._seq += 1
+            task_id = f"t{self._seq:04d}"
+            task = {
+                "id": task_id,
+                "operation": operation or "job",
+                "submitted_at": time.time(),
+            }
+        return task_id, task
 
-    def call(self, fn, timeout: float | None = None):
+    def _loop(self) -> None:
+        try:
+            while True:
+                item = self._queue.get()
+                if item is None:
+                    return
+                task_id, operation, fn, box, done, _submitted = item
+                started = time.time()
+                with self._lock:
+                    self._pending = max(0, self._pending - 1)
+                    self._current = {
+                        "task_id": task_id,
+                        "operation": operation,
+                        "started_at": started,
+                    }
+                status = "succeeded"
+                error_text = None
+                try:
+                    box["result"] = fn()
+                except BaseException as exc:  # 记录所有失败，不能杀死 Worker
+                    status = "failed"
+                    error_text = f"{type(exc).__name__}: {exc}"
+                    box["error"] = exc
+                    box["traceback"] = traceback.format_exc()
+                finally:
+                    finished = time.time()
+                    result = box.get("result")
+                    if result is not None and not isinstance(
+                        result, (dict, list, str, int, float, bool)
+                    ):
+                        result_brief = type(result).__name__
+                    else:
+                        result_brief = str(result)[:300] if result is not None else None
+                    with self._lock:
+                        self._current = None
+                        self._recent.append(
+                            {
+                                "task_id": task_id,
+                                "operation": operation,
+                                "status": status,
+                                "started_at": started,
+                                "finished_at": finished,
+                                "elapsed_s": round(finished - started, 2),
+                                "result": result_brief,
+                                "error": error_text[:500] if error_text else None,
+                            }
+                        )
+                        self._recent = self._recent[-RECENT_TASKS:]
+                    done.set()
+        except BaseException as exc:  # 线程死亡必须留下证据
+            self._fatal = f"{type(exc).__name__}: {exc}"
+            with self._lock:
+                self._current = None
+            log.exception("COMSOL worker thread died")
+
+    def _busy_info(self) -> tuple[bool, str, float]:
+        with STATE_LOCK:
+            busy = bool(STATE.get("busy"))
+            job = str(STATE.get("job") or "solve")
+            started = STATE.get("job_started") or time.time()
+        return busy, job, max(0.0, time.time() - float(started))
+
+    def call(self, fn, timeout: float | None = None, operation: str = ""):
         _touch()
         if threading.current_thread() is self._thread:
             return fn()
+        if self._fatal:
+            raise WorkerDead(self._fatal)
+        if not self._thread.is_alive():
+            raise WorkerDead("线程已退出")
+        busy, job, elapsed = self._busy_info()
+        if busy:
+            raise ModelBusy(job, elapsed)
+
+        task_id, task = self._new_task(operation or _op_name(fn))
         box: dict[str, Any] = {}
         done = threading.Event()
-        self._queue.put((fn, box, done))
-        if not done.wait(timeout):
-            raise TimeoutError(
-                "COMSOL 操作超时；任务可能仍在后台执行，可用 comsol_status 查看。"
+        with self._lock:
+            self._pending += 1
+        try:
+            self._queue.put_nowait(
+                (task_id, task["operation"], fn, box, done, task["submitted_at"])
             )
+        except queue.Full:
+            with self._lock:
+                self._pending = max(0, self._pending - 1)
+            raise WorkerOverloaded(self._pending) from None
+
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not done.is_set():
+            if not self._thread.is_alive():
+                raise WorkerDead(self._fatal or "线程已退出")
+            wait = 0.5
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TaskTimeout(task_id, task["operation"], timeout or 0)
+                wait = min(wait, remaining)
+            done.wait(wait)
         if "error" in box:
             raise box["error"]
         return box["result"]
 
-    def submit(self, fn) -> None:
-        """把任务丢进队列，不等待结果。"""
-        box: dict[str, Any] = {}
-        done = threading.Event()
-        self._queue.put((fn, box, done))
+    def submit(self, fn, operation: str = "") -> str:
+        """把任务丢进队列，不等待结果。返回 task_id。"""
+        if self._fatal:
+            raise WorkerDead(self._fatal)
+        if not self._thread.is_alive():
+            raise WorkerDead("线程已退出")
+        task_id, task = self._new_task(operation or _op_name(fn))
+        with self._lock:
+            self._pending += 1
+        try:
+            self._queue.put_nowait(
+                (task_id, task["operation"], fn, {}, threading.Event(), task["submitted_at"])
+            )
+        except queue.Full:
+            with self._lock:
+                self._pending = max(0, self._pending - 1)
+            raise WorkerOverloaded(self._pending) from None
+        return task_id
+
+    def active(self) -> bool:
+        with self._lock:
+            return self._current is not None or self._pending > 0
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            current = dict(self._current) if self._current else None
+            if current:
+                current["elapsed_s"] = round(time.time() - current["started_at"], 2)
+            recent = list(reversed(self._recent[-5:]))
+            return {
+                "alive": self._thread.is_alive(),
+                "fatal": self._fatal,
+                "pending": self._pending,
+                "current": current,
+                "recent_tasks": recent,
+            }
 
 
 WORKER = Worker()
@@ -178,17 +373,22 @@ def _touch() -> None:
     LAST_ACTIVITY[0] = time.time()
 
 
+def _should_exit(now: float) -> bool:
+    """纯函数，便于测试：只有真正没有任务时才允许空闲退出。"""
+    if IDLE_TIMEOUT <= 0:
+        return False
+    if _snapshot().get("busy") or WORKER.active():
+        # 求解或任何 Worker 任务期间绝不退出
+        LAST_ACTIVITY[0] = now
+        return False
+    return now - LAST_ACTIVITY[0] > IDLE_TIMEOUT
+
+
 def _idle_watchdog() -> None:
     interval = 30 if IDLE_TIMEOUT <= 0 else max(1, min(30, IDLE_TIMEOUT))
     while True:
         time.sleep(interval)
-        if IDLE_TIMEOUT <= 0:
-            continue
-        if _snapshot().get("busy"):
-            # 求解中绝不退出，否则会丢掉正在算的结果
-            LAST_ACTIVITY[0] = time.time()
-            continue
-        if time.time() - LAST_ACTIVITY[0] > IDLE_TIMEOUT:
+        if _should_exit(time.time()):
             log.info("Idle for %ss, exiting to avoid a stale process.", IDLE_TIMEOUT)
             os._exit(0)
 
@@ -207,6 +407,19 @@ MODEL = None
 
 def _json(data: Any, indent: int = 2) -> str:
     return json.dumps(data, ensure_ascii=False, indent=indent, default=_default)
+
+
+def _error_payload(exc: BaseException) -> dict[str, Any]:
+    """统一错误结构：保留 error_code/task_id/hint，别让客户端只看到一段字符串。"""
+    data: dict[str, Any] = {"error": str(exc)}
+    code = getattr(exc, "code", None)
+    if code is not None:
+        data["error_code"] = code
+    for attr in ("task_id", "operation", "hint", "retry_after_s", "pending", "job"):
+        value = getattr(exc, attr, None)
+        if value is not None:
+            data[attr] = value
+    return data
 
 
 def _default(obj: Any) -> Any:
@@ -251,10 +464,51 @@ def _need_client():
     return CLIENT
 
 
+def _model_tag(model) -> str | None:
+    try:
+        return str(model.java.tag())
+    except Exception:
+        return None
+
+
+def _rebind_model(stale):
+    """当前模型对象失效后，按 tag/名字在 Client 里重新绑定；歧义时报错而不是乱选。"""
+    client = _need_client()
+    stale_tag = _model_tag(stale)
+    stale_name = _safe(lambda: stale.name()) or (
+        (_snapshot().get("current") or {}).get("name")
+    )
+    candidates = list(client.models())
+    matches = [
+        m for m in candidates if stale_tag and _model_tag(m) == stale_tag
+    ]
+    if not matches and stale_name:
+        matches = [
+            m for m in candidates
+            if _safe(lambda m=m: m.name()) == stale_name
+        ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        tags = [_model_tag(m) for m in matches]
+        raise RuntimeError(
+            f"MODEL_AMBIGUOUS：会话里有多个同名模型 {stale_name}（tag={tags}）。"
+            "先用 comsol_use 指定其中一个。"
+        )
+    raise RuntimeError(
+        f"MODEL_STALE：当前模型 {stale_name or stale_tag or '?'} 已不在 COMSOL 会话中。"
+        "可能被 Desktop 关闭或卸载了；用 comsol_open 重新打开。"
+    )
+
+
 def _need_model():
+    global MODEL
     _need_client()
     if MODEL is None:
         raise RuntimeError("没有打开的模型。先调用 comsol_open 或 comsol_python 新建。")
+    if _model_tag(MODEL) is None:
+        MODEL = _rebind_model(MODEL)
+        _refresh_state()
     return MODEL
 
 
@@ -307,6 +561,13 @@ def _refresh_state() -> None:
             ]
         except Exception as exc:
             log.warning("Could not refresh model list: %s", exc)
+            # 不确定是临时 Java 异常还是真的断线：保留旧 connected，标记 unverified
+            _set(
+                connection_state="unverified",
+                disconnected_reason=str(exc),
+                last_refresh_error=str(exc),
+            )
+            return
         if MODEL is not None:
             try:
                 current = {
@@ -316,7 +577,14 @@ def _refresh_state() -> None:
                 }
             except Exception:
                 current = None
-    _set(models=models, current=current)
+    _set(
+        models=models,
+        current=current,
+        connected=CLIENT is not None,
+        connection_state="connected" if CLIENT is not None else "disconnected",
+        disconnected_reason=None,
+        last_refresh=time.time(),
+    )
 
 
 def _has_file(model) -> bool:
@@ -335,6 +603,18 @@ def _has_file(model) -> bool:
 def _connect_or_start(port: int, cores: int | None, version: str | None):
     global CLIENT
     if CLIENT is not None:
+        if _snapshot().get("connection_state") != "connected":
+            # 缓存说连接未验证，先 ping 一次；同进程不能重建 Client，失败只能重启 MCP
+            try:
+                CLIENT.models()
+            except Exception as exc:
+                _set(connection_state="disconnected", disconnected_reason=str(exc))
+                raise RuntimeError(
+                    "CLIENT_DISCONNECTED：COMSOL 连接已断开，本进程无法重新创建 Client。"
+                    "请重启 comsol MCP 服务后再连接。"
+                    f"（{exc}）"
+                ) from exc
+            _set(connected=True, connection_state="connected", disconnected_reason=None)
         return CLIENT
 
     if _snapshot().get("stopped"):
@@ -354,6 +634,8 @@ def _connect_or_start(port: int, cores: int | None, version: str | None):
 
     _set(
         connected=True,
+        connection_state="connected",
+        disconnected_reason=None,
         version=CLIENT.version,
         port=getattr(CLIENT, "port", None) or port,
         models=[],
@@ -369,10 +651,26 @@ def _connect_or_start(port: int, cores: int | None, version: str | None):
 )
 def comsol_status() -> str:
     data = _status_dict()
+    data["worker"] = WORKER.status()
     if not data.get("connected"):
-        data["hint"] = "还没有连接 COMSOL。运行 comsol_start 开始（默认端口 2036）。"
+        reason = data.get("disconnected_reason")
+        data["hint"] = (
+            "COMSOL 连接不可用"
+            + (f"：{reason}" if reason else "")
+            + "。运行 comsol_start 重试；若提示 JVM 已停止，需要重启 comsol MCP 服务。"
+        )
+    elif data.get("connection_state") == "unverified":
+        data["hint"] = (
+            "上次连接检查失败，连接状态未知（可能是临时 Java 异常）。"
+            "运行 comsol_start 会先 ping 再决定；不要直接假设还能用。"
+        )
     elif data.get("busy"):
-        data["hint"] = "后台求解进行中，用 comsol_status 轮询；不要重复提交。"
+        started = data.get("job_started")
+        elapsed = round(time.time() - started, 1) if started else None
+        data["hint"] = (
+            f"求解进行中（{data.get('job')}，{elapsed}s）；"
+            "用 comsol_status 轮询；不要重复提交修改类操作。"
+        )
     return _json(data)
 
 
@@ -399,7 +697,7 @@ def comsol_start(port: int = DEFAULT_PORT, cores: int = 0, version: str = "") ->
         return _json(WORKER.call(job, timeout=180))
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -430,24 +728,34 @@ def comsol_stop(stop_server: bool = True) -> str:
                     info["server_stopped"] = True
                 else:
                     info["server_stopped"] = False
+                # 清掉 mph 模块里的 client，避免后续误判为“还连着”
+                session.client = None
             except Exception as exc:
                 info["server_error"] = str(exc)
         _set(
             connected=False,
+            connection_state="disconnected",
             host=None,
             port=None,
             models=[],
             current=None,
             busy=False,
             job=None,
+            job_status="stopped",
+            job_started=None,
             stopped=True,
+            disconnected_reason="已手动停止",
+        )
+        info["hint"] = (
+            "COMSOL 连接已释放；本 MCP 进程的 JVM 无法重启，"
+            "需要重新连接请重启 comsol MCP 服务。"
         )
         return info
 
     try:
         return _json(WORKER.call(job, timeout=60))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 # --------------------------------------------------------------------------
@@ -505,7 +813,7 @@ def comsol_open(path: str = "", new: bool = False, name: str = "") -> str:
         return _json(WORKER.call(job, timeout=600))
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -537,13 +845,50 @@ def comsol_use(model: str) -> str:
     try:
         return _json(WORKER.call(job, timeout=60))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
+
+
+def _save_error_code(exc: BaseException) -> str:
+    text = (str(exc) or "").lower()
+    if any(k in text for k in ("锁定", "locked", "in use", "另一个模型", "being used")):
+        return "SAVE_LOCKED"
+    if any(
+        k in text
+        for k in (
+            "拒绝访问",
+            "permission",
+            "access is denied",
+            "read-only",
+            "只读",
+            "写保护",
+            "write-protected",
+        )
+    ):
+        return "SAVE_PERMISSION_DENIED"
+    if any(k in text for k in ("磁盘", "no space", "disk full", "空间不足")):
+        return "SAVE_NO_SPACE"
+    return "SAVE_FAILED"
+
+
+def _save_hint(code: str) -> str:
+    return {
+        "SAVE_LOCKED": (
+            "目标 .mph 可能正在 COMSOL Desktop 中打开并被锁定。"
+            "先关闭 Desktop 里的该模型，或用 path 另存为新文件；原文件没有被删除。"
+        ),
+        "SAVE_PERMISSION_DENIED": "检查文件只读属性、目录权限或是否被其他程序占用。",
+        "SAVE_NO_SPACE": "清理目标磁盘空间后重试。",
+        "BACKUP_FAILED": "备份失败，未执行保存；检查备份目录权限和磁盘空间。",
+        "SAVE_VERIFY_FAILED": "保存后文件不存在或为空；原文件和备份都保留，请检查磁盘/权限。",
+        "SAVE_FAILED": "保存失败；原文件和备份都保留，可查看 error 详情。",
+    }.get(code, "保存失败；原文件和备份都保留。")
 
 
 @mcp.tool(
     description=(
         "保存当前模型。path 为空时存回原文件；提供 path 时另存为。"
-        "backup=true 时覆盖前会把旧文件备份为 .bak-时间戳，防止误覆盖。"
+        "backup=true 时先把旧文件复制为 .bak-时间戳（不移动原文件），保存失败不会破坏原文件。"
+        "返回 ok/error_code；SAVE_LOCKED 表示文件可能被 Desktop 打开。"
     )
 )
 def comsol_save(path: str = "", backup: bool = True) -> str:
@@ -558,21 +903,84 @@ def comsol_save(path: str = "", backup: bool = True) -> str:
         backup_path = None
         if backup and target.exists():
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            backup_path = target.with_name(f"{target.stem}.bak-{stamp}{target.suffix}")
-            target.replace(backup_path)
-        model.java.save(str(target))
+            candidate = target.with_name(f"{target.stem}.bak-{stamp}{target.suffix}")
+            index = 2
+            while candidate.exists():
+                candidate = target.with_name(
+                    f"{target.stem}.bak-{stamp}-{index}{target.suffix}"
+                )
+                index += 1
+            backup_path = candidate
+            try:
+                shutil.copy2(target, backup_path)
+            except Exception as exc:
+                code = "BACKUP_FAILED"
+                return {
+                    "ok": False,
+                    "error_code": code,
+                    "error": str(exc),
+                    "target": str(target),
+                    "backup": None,
+                    "backup_created": False,
+                    "save_succeeded": False,
+                    "original_integrity_verified": False,
+                    "note": "备份失败，未执行保存；原文件未被本工具修改。",
+                    "hint": _save_hint(code),
+                }
+        try:
+            model.java.save(str(target))
+        except Exception as exc:
+            code = _save_error_code(exc)
+            return {
+                "ok": False,
+                "error_code": code,
+                "error": str(exc),
+                "target": str(target),
+                "backup": str(backup_path) if backup_path else None,
+                "backup_created": backup_path is not None,
+                "save_succeeded": False,
+                "original_integrity_verified": False,
+                "note": (
+                    "保存失败；目标文件可能存在部分写入，不能仅凭文件存在判断原内容完整。"
+                    "完整旧版在备份中（若 backup_created=true）。"
+                ),
+                "hint": _save_hint(code),
+            }
+        if not target.exists() or target.stat().st_size <= 0:
+            code = "SAVE_VERIFY_FAILED"
+            return {
+                "ok": False,
+                "error_code": code,
+                "error": "保存后目标文件不存在或为空。",
+                "target": str(target),
+                "backup": str(backup_path) if backup_path else None,
+                "backup_created": backup_path is not None,
+                "save_succeeded": True,
+                "original_integrity_verified": False,
+                "note": "COMSOL 报告保存成功，但落盘校验失败；请用备份恢复或另存。",
+                "hint": _save_hint(code),
+            }
         _refresh_state()
         return {
+            "ok": True,
             "saved": str(target),
             "backup": str(backup_path) if backup_path else None,
-            "size_bytes": target.stat().st_size if target.exists() else None,
+            "backup_created": backup_path is not None,
+            "save_succeeded": True,
+            "integrity_check": "size_only",
+            "original_integrity_verified": False,
+            "size_bytes": target.stat().st_size,
+            "note": (
+                "完整性只校验了文件存在且非空；没有重新打开 .mph 验证内容。"
+                "需要内容级保证时请保留备份并另行打开验证。"
+            ),
         }
 
     try:
-        return _json(WORKER.call(job, timeout=300))
+        return _json(WORKER.call(job, timeout=300, operation="save"))
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -711,7 +1119,7 @@ def comsol_inspect() -> str:
     try:
         return _json(WORKER.call(job, timeout=120))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 # --------------------------------------------------------------------------
@@ -896,7 +1304,7 @@ def comsol_geometry(
     try:
         return _json(WORKER.call(job, timeout=600))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -1026,7 +1434,7 @@ def comsol_physics(
     try:
         return _json(WORKER.call(job, timeout=600))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -1130,7 +1538,7 @@ def comsol_selection(
     try:
         return _json(WORKER.call(job, timeout=120))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -1181,7 +1589,7 @@ def comsol_diagnose() -> str:
     try:
         return _json(WORKER.call(job, timeout=120))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 MATERIAL_PRESETS: dict[str, dict[str, str]] = {
@@ -1283,9 +1691,10 @@ HELP_TOPICS: dict[str, str] = {
         "做网格独立性时逐级加密（level 8/6/5/4），对比目标量变化。"
     ),
     "study": (
-        "稳态：study.create('stat','Stationary')。瞬态：study.create('time','Transient')，"
-        "再用 time.set('tlist', '0 1 2 5') 设时间点。特征频率："
-        "study.create('eig','Eigenfrequency')。求解统一用 comsol_solve。"
+        "用 comsol_study 建研究：action=create study_type=Stationary/Transient/"
+        "Eigenfrequency/Frequency，properties 写 step 属性（瞬态 tlist='range(0,1,10)'，"
+        "频域 freq='range(1,1,10)'）。action=add_step 给已有研究加步骤，"
+        "action=set 改属性，action=remove 删除。求解统一用 comsol_solve。"
     ),
     "sweep": (
         "参数扫描用 comsol_sweep：parameters=['V0']，values=['1 2 3']，单位从参数定义自动推断。"
@@ -1391,7 +1800,7 @@ def comsol_material(
     try:
         return _json(WORKER.call(job, timeout=300))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 def _parameter_unit(j, name: str) -> str:
@@ -1487,7 +1896,7 @@ def comsol_sweep(
     try:
         return _json(WORKER.call(job, timeout=300))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -1558,7 +1967,7 @@ def comsol_model(
     try:
         return _json(WORKER.call(job, timeout=120))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 # --------------------------------------------------------------------------
@@ -1600,7 +2009,7 @@ def comsol_params(values: dict[str, str] | None = None, evaluate: bool = False) 
     try:
         return _json(WORKER.call(job, timeout=120))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 def _to_java_value(value: Any) -> str:
@@ -1823,72 +2232,268 @@ def comsol_mesh(
         return _json(WORKER.call(job, timeout=1800))
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
+
+
+def _begin_job(kind: str, operation: str = "") -> str:
+    """原子地占用求解槽位，避免两个后台求解同时提交。"""
+    job_id = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}"
+    with STATE_LOCK:
+        if STATE.get("busy"):
+            started = STATE.get("job_started") or time.time()
+            raise ModelBusy(str(STATE.get("job") or "solve"), time.time() - started)
+        STATE.update(
+            busy=True,
+            job=job_id,
+            job_status="running",
+            job_started=time.time(),
+            last_error=None,
+            last_solve=None,
+        )
+    return job_id
+
+
+def _finish_job(ok: bool, result: Any = None, error: str | None = None) -> None:
+    with STATE_LOCK:
+        STATE.update(
+            busy=False,
+            job=None,
+            job_status="completed" if ok else "failed",
+            last_solve={
+                "ok": ok,
+                "result": result,
+                "error": error,
+                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+            },
+            last_error=None if ok else error,
+        )
+
+
+# --------------------------------------------------------------------------
+# 研究（study）
+# --------------------------------------------------------------------------
+
+_STUDY_STEP_TYPES = {
+    "stationary": "Stationary",
+    "stat": "Stationary",
+    "transient": "Transient",
+    "timedependent": "Transient",
+    "time": "Transient",
+    "eigenfrequency": "Eigenfrequency",
+    "eig": "Eigenfrequency",
+    "frequency": "Frequency",
+    "freq": "Frequency",
+}
+
+_STUDY_STEP_TAGS = {
+    "Stationary": "stat",
+    "Transient": "time",
+    "Eigenfrequency": "eig",
+    "Frequency": "freq",
+}
+
+
+def _resolve_step_type(study_type: str) -> str:
+    key = (study_type or "Stationary").strip()
+    return _STUDY_STEP_TYPES.get(key.lower(), key)
+
+
+def _study_step(tag: str) -> str:
+    return _STUDY_STEP_TAGS.get(tag, tag.lower()[:4])
+
+
+def _study_info(j, tag: str) -> dict[str, Any]:
+    st = j.study(tag)
+    steps = []
+    for ft in _tags(st.feature()):
+        feat = st.feature(ft)
+        props = {}
+        for key in ("tlist", "plist", "freq", "pulse"):
+            value = _safe(lambda key=key, feat=feat: str(feat.getString(key)))
+            if value:
+                props[key] = value
+        steps.append(
+            {
+                "tag": ft,
+                "type": _safe(lambda ft=ft, feat=feat: str(feat.getType())),
+                "properties": props,
+            }
+        )
+    return {"tag": tag, "label": _label(st), "steps": steps}
 
 
 @mcp.tool(
     description=(
-        "运行研究（求解）。study 为空时用第一个研究。background=true 时立即返回，"
-        "求解在后台进行，之后用 comsol_status 查看是否完成；适合耗时长的瞬态/参数扫描。"
+        "研究（study）工具。action=list 列出研究和求解步骤；create 新建研究"
+        "（study_type: Stationary/Transient/Eigenfrequency/Frequency，properties 写 step 属性，"
+        "如 {'tlist':'range(0,1,10)'}）；add_step 给已有研究加步骤；"
+        "set 修改 study 或 step 属性；remove 删除研究。"
+        "创建后用 comsol_solve 运行。"
+    )
+)
+def comsol_study(
+    action: str = "list",
+    study: str = "",
+    study_type: str = "Stationary",
+    step: str = "",
+    properties: dict | None = None,
+) -> str:
+    def job():
+        model = _need_model()
+        j = model.java
+        action_lower = action.lower()
+
+        if action_lower == "list":
+            studies = []
+            for tag in _tags(j.study()):
+                try:
+                    studies.append(_study_info(j, tag))
+                except Exception as exc:
+                    studies.append({"tag": tag, "error": str(exc)})
+            return {"studies": studies}
+
+        if action_lower == "create":
+            tag = study or f"std{len(_tags(j.study())) + 1}"
+            if tag in _tags(j.study()):
+                raise ValueError(f"研究 {tag} 已存在。")
+            step_type = _resolve_step_type(study_type)
+            step_tag = step or _study_step(step_type)
+            st = j.study().create(tag)
+            st.label(tag)
+            feat = st.create(step_tag, step_type)
+            _set_props(feat, properties)
+            return {
+                "created": tag,
+                "step": step_tag,
+                "step_type": step_type,
+                "properties_set": list(properties or {}),
+                "study": _study_info(j, tag),
+            }
+
+        if action_lower == "add_step":
+            if not study:
+                raise ValueError("add_step 需要 study。")
+            step_type = _resolve_step_type(study_type)
+            step_tag = step or _study_step(step_type)
+            if step_tag in _tags(j.study(study).feature()):
+                raise ValueError(f"研究 {study} 已有步骤 {step_tag}。")
+            feat = j.study(study).create(step_tag, step_type)
+            _set_props(feat, properties)
+            return {"study": study, "step": step_tag, "step_type": step_type}
+
+        if action_lower in ("set", "update"):
+            if not study:
+                raise ValueError("set 需要 study。")
+            node = j.study(study).feature(step) if step else j.study(study)
+            _set_props(node, properties)
+            return {
+                "study": study,
+                "step": step or None,
+                "properties_set": list(properties or {}),
+                "study_info": _study_info(j, study),
+            }
+
+        if action_lower in ("remove", "delete"):
+            if not study:
+                raise ValueError("remove 需要 study。")
+            j.study().remove(study)
+            return {"removed": study}
+
+        raise ValueError(
+            f"未知 action：{action}，可用：list/create/add_step/set/remove"
+        )
+
+    try:
+        return _json(WORKER.call(job, timeout=300, operation="study"))
+    except Exception as exc:
+        _set(last_error=str(exc))
+        return _json(_error_payload(exc))
+
+
+@mcp.tool(
+    description=(
+        "运行研究（求解）。study 为空时用第一个研究。background=true 时立即返回 job_id，"
+        "求解在后台进行，之后用 comsol_status 查看 job_status/耗时/结果；"
+        "只有 status 可以在求解期间调用，其他修改类工具会快速返回 MODEL_BUSY。"
     )
 )
 def comsol_solve(study: str = "", background: bool = False) -> str:
-    def job():
+    def prepare():
         model = _need_model()
         j = model.java
         tags = _tags(j.study())
         if not tags:
-            raise RuntimeError("模型里没有研究（study），请先创建。")
+            raise RuntimeError("模型里没有研究（study），请先用 comsol_study 创建。")
         tag = study or tags[0]
         if tag not in tags:
             raise ValueError(f"没有研究 {tag}，现有：{tags}")
+        return model, tag
+
+    def run_solve(model, tag, job_id: str = ""):
+        j = model.java
+        if not job_id:
+            job_id = _begin_job("solve", tag)
         t0 = time.time()
-        j.study(tag).run()
-        return {
+        try:
+            j.study(tag).run()
+        except Exception as exc:
+            _finish_job(False, error=str(exc))
+            raise
+        result = {
+            "job_id": job_id,
             "study": tag,
             "elapsed_s": round(time.time() - t0, 2),
             "solutions": _safe(model.solutions),
         }
+        _finish_job(True, result=result)
+        return result
 
     if background:
-        if _snapshot().get("busy"):
-            return _json({"error": "已有求解任务在跑，等它结束再提交。"})
-        _set(busy=True, job=study or "auto", job_started=time.time(), last_error=None)
+        try:
+            job_id = _begin_job("solve", study or "auto")
+        except ModelBusy as exc:
+            return _json(_error_payload(exc))
 
         def bg():
-            t0 = time.time()
             try:
-                result = job()
-                _set(
-                    busy=False,
-                    job=None,
-                    last_solve={
-                        "ok": True,
-                        "result": result,
-                        "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    },
-                )
-            except Exception as exc:
-                _set(
-                    busy=False,
-                    job=None,
-                    last_error=str(exc),
-                    last_solve={
-                        "ok": False,
-                        "error": str(exc),
-                        "elapsed_s": round(time.time() - t0, 2),
-                        "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    },
-                )
+                model, tag = prepare()
+                run_solve(model, tag, job_id)
+            except Exception as exc:  # 后台任务必须自己记录失败，不能静默
+                _finish_job(False, error=str(exc))
+                log.exception("Background solve failed")
 
-        WORKER.submit(bg)
-        return _json({"submitted": True, "study": study or "auto", "background": True})
+        try:
+            task_id = WORKER.submit(bg, operation="solve")
+        except Exception as exc:
+            _finish_job(False, error=str(exc))
+            return _json(_error_payload(exc))
+        return _json(
+            {
+                "submitted": True,
+                "job_id": job_id,
+                "task_id": task_id,
+                "study": study or "auto",
+                "background": True,
+                "hint": "用 comsol_status 轮询 job_status；不要重复提交。",
+            }
+        )
 
     try:
-        return _json(WORKER.call(job, timeout=7200))
+        model, tag = WORKER.call(prepare, timeout=60, operation="solve:prepare")
+    except ModelBusy as exc:
+        return _json(_error_payload(exc))
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
+
+    def run_prepared():
+        return run_solve(model, tag)
+
+    try:
+        return _json(WORKER.call(run_prepared, timeout=7200, operation="solve"))
+    except Exception as exc:
+        _set(last_error=str(exc))
+        return _json(_error_payload(exc))
 
 
 # --------------------------------------------------------------------------
@@ -1992,7 +2597,7 @@ def comsol_plot(
     try:
         return _json(WORKER.call(job, timeout=600))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 def _model_dim(j) -> int:
@@ -2056,7 +2661,7 @@ def comsol_export(expression: str, file: str, unit: str = "") -> str:
     try:
         return _json(WORKER.call(job, timeout=600))
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 # --------------------------------------------------------------------------
@@ -2165,7 +2770,7 @@ def comsol_desktop(open_file: str = "") -> str:
             }
         )
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -2228,7 +2833,7 @@ def comsol_screenshot(file: str = "") -> str:
             }
         )
     except Exception as exc:
-        return _json({"error": str(exc)})
+        return _json(_error_payload(exc))
     finally:
         if restored:
             try:
