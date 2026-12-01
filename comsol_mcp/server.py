@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """COMSOL Multiphysics MCP server.
 
 通过 mph (MPh) + JPype 驱动本机 COMSOL 6.4，把建模、求解、出图、
