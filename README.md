@@ -54,6 +54,7 @@ python tests\edge_test.py
 python tests\mesh_test.py
 python tests\boolean_test.py
 python tests\stability_test.py
+python tests\validate_test.py
 ```
 
 Each test starts its own COMSOL server on a random port and cleans up after itself.
@@ -144,7 +145,7 @@ except protocol messages.
 | `comsol_geometry` | Create/update/delete/build geometry features: Block, Cylinder, Sphere, Rectangle, Circle, Import, booleans |
 | `comsol_physics` | Create physics interfaces and features, bind selections, set properties |
 | `comsol_selection` | Named Box / Ball / Explicit selections, then reuse them in boundary conditions |
-| `comsol_diagnose` | Model health check: COMSOL-reported problems plus missing geometry/physics/material/mesh/study |
+| `comsol_diagnose` | Pre-solve validation: geometry, materials, physics-specific boundary checks, mesh quality, study/result state; returns `sections`, `issues`, `warnings`, `recommendations`, `next_steps` |
 | `comsol_help` | Offline cheat sheets for geometry, heat, solid, flow, electrostatics, selection, mesh |
 | `comsol_material` | Materials from built-in presets (copper/aluminum/steel/silicon/water/air) or custom properties |
 | `comsol_params` | Read or set global parameters (`200[A]`, `1.5[mm]`, ...) |
@@ -251,6 +252,7 @@ Useful Java API entry points:
 - [MPh](https://github.com/MPh-py/MPh) — the Python bridge to the COMSOL Java API that makes all of this possible.
 - [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) — server framework.
 - Prior art that informed the tool design: [wjc9011/COMSOL_Multiphysics_MCP](https://github.com/wjc9011/COMSOL_Multiphysics_MCP) and [Ching-Chiang/comsol-mcp](https://github.com/Ching-Chiang/comsol-mcp). Their generic "feature type + properties" pattern is what our `comsol_geometry` / `comsol_physics` tools follow.
+- Validation design is informed by [Suzy-Sa/COMSOL-Multiphysics-MCP](https://github.com/Suzy-Sa/COMSOL-Multiphysics-MCP) (sections/issues/next-steps) and [yushi-zhou/COMSOL-MCP-verifier](https://github.com/yushi-zhou/COMSOL-MCP-verifier) (verification-first, explicit result evidence). No code was copied.
 
 ## Self-check
 
@@ -267,8 +269,9 @@ See [docs/SELF-CHECK.md](docs/SELF-CHECK.md) for the checklist and what was fixe
 
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — end-to-end modeling checklist: parameters, geometry, booleans, selections, materials, physics, studies
 - [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — meshing handbook: size levels, element types, mapped meshes and edge groups, local refinement, boundary layers, quality, mesh independence
+- [docs/VALIDATION.md](docs/VALIDATION.md) — pre-solve validation: physics-specific boundary checks, material/mesh/study checks, `include_results`
 - [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — user / designer / engineer review
-- [examples/](examples/) — runnable scripts: server startup, open model in Desktop, graded 2D mesh
+- [examples/](examples/) — runnable scripts: server startup, Desktop model, graded 2D mesh, full MCP-layer plate with holes
 
 ## Disclaimer
 

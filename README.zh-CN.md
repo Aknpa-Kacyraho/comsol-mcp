@@ -54,6 +54,7 @@ python tests\edge_test.py
 python tests\mesh_test.py
 python tests\boolean_test.py
 python tests\stability_test.py
+python tests\validate_test.py
 ```
 
 每个测试都会在随机端口起独立 server，跑完自动清理，不影响正在使用的 COMSOL。
@@ -138,7 +139,7 @@ python tests\stability_test.py
 | `comsol_geometry` | 通用几何：Block/Cylinder/Sphere/Rectangle/Circle/Import/布尔运算的增删改与构建 |
 | `comsol_physics` | 通用物理场：建接口、加特征、绑选择、设属性 |
 | `comsol_selection` | 命名选择（Box/Ball/Explicit），供边界条件复用 |
-| `comsol_diagnose` | 模型体检：COMSOL 报告的问题 + 缺失的几何/物理场/材料/网格/研究 |
+| `comsol_diagnose` | 求解前预检：几何、材料、物理场边界条件、网格质量、研究和结果状态；返回 `sections`/`issues`/`warnings`/`recommendations`/`next_steps` |
 | `comsol_help` | 离线速查：几何、传热、结构、流动、静电、选择、网格的属性名 |
 | `comsol_material` | 材料：内置铜/铝/钢/硅/水/空气预设，或自定义物性 |
 | `comsol_params` | 读写全局参数（支持 `200[A]`、`1.5[mm]`） |
@@ -240,6 +241,7 @@ flux.set('q0', '1e4[W/m^2]')
 - [MPh](https://github.com/MPh-py/MPh) — Python 调用 COMSOL Java API 的桥梁。
 - [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) — server 框架。
 - 设计参考：[wjc9011/COMSOL_Multiphysics_MCP](https://github.com/wjc9011/COMSOL_Multiphysics_MCP) 和 [Ching-Chiang/comsol-mcp](https://github.com/Ching-Chiang/comsol-mcp)。`comsol_geometry` / `comsol_physics` 的「feature type + properties」通用模式来自这两个项目。
+- 验证设计参考：[Suzy-Sa/COMSOL-Multiphysics-MCP](https://github.com/Suzy-Sa/COMSOL-Multiphysics-MCP)（sections/issues/next-steps）和 [yushi-zhou/COMSOL-MCP-verifier](https://github.com/yushi-zhou/COMSOL-MCP-verifier)（验证优先、显式结果证据）。没有复制代码。
 
 ## 自检
 
@@ -256,8 +258,9 @@ flux.set('q0', '1e4[W/m^2]')
 
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — 建模全流程速查：参数、几何、布尔、选择、材料、物理场、研究
 - [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — 网格手册：尺寸等级、单元类型、映射网格与边组、局部细化、边界层、质量判断、网格独立性
+- [docs/VALIDATION.md](docs/VALIDATION.md) — 求解前验证：物理场边界预检、材料/网格/研究检查、`include_results` 结果求值
 - [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — 用户 / 设计师 / 工程师自检
-- [examples/](examples/) — 可运行脚本：起 server、Desktop 打开模型、2D 局部加密网格
+- [examples/](examples/) — 可运行脚本：起 server、Desktop 打开模型、2D 局部加密网格、走 MCP 工具层的带孔板
 
 ## 免责声明
 

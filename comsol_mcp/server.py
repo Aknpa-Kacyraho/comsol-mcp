@@ -1603,54 +1603,552 @@ def comsol_selection(
         return _json(_error_payload(exc))
 
 
+_MATERIAL_KEYS = (
+    "thermalconductivity",
+    "density",
+    "heatcapacity",
+    "youngsmodulus",
+    "poissonsratio",
+    "relpermittivity",
+    "electricconductivity",
+    "dynamicviscosity",
+    "permeability",
+    "porosity",
+)
+
+
+def _material_value(pg, key: str) -> str | None:
+    """Material property groups expose getString/getDouble, not get. Try them in order."""
+    for method in ("getString", "getDouble", "getInt", "getBoolean"):
+        fn = getattr(pg, method, None)
+        if fn is None:
+            continue
+        try:
+            value = fn(key)
+        except Exception:
+            continue
+        if value is not None and str(value).strip():
+            return str(value)
+    return None
+
+# 物理场对应的最小配置规则。只做“有没有关键驱动/约束”的硬检查，
+# 物性等无法可靠读取的项一律降级为 warning，避免误报。
+_PHYSICS_RULES: dict[str, dict[str, Any]] = {
+    "heat_transfer": {
+        "labels": ("heattransfer", "heat transfer"),
+        "material_props": ("thermalconductivity",),
+        "driving": (
+            "temperatureboundary",
+            "heatfluxboundary",
+            "convectiveheatflux",
+            "heatsource",
+            "boundaryheatsource",
+            "domainheatsource",
+            "lineheatsource",
+            "pointheatsource",
+        ),
+        "reference": ("temperatureboundary", "convectiveheatflux"),
+        "results": ("T",),
+    },
+    "solid_mechanics": {
+        "labels": ("solidmechanics", "solid mechanics"),
+        "material_props": ("youngsmodulus", "poissonsratio"),
+        "constraints": ("fixed", "roller", "prescribeddisplacement"),
+        "loads": ("boundaryload", "edgeload", "pointload", "bodyload", "gravity"),
+        "results": ("solid.mises", "solid.disp"),
+    },
+    "fluid_flow": {
+        "labels": ("laminarflow", "laminar flow", "turbulentflow", "creepingflow"),
+        "material_props": ("density", "dynamicviscosity"),
+        "inlet": ("inletboundary", "inlet"),
+        "outlet": ("outletboundary", "outlet", "pressure", "openboundary"),
+        "results": ("spf.U", "p"),
+    },
+    "electrostatics": {
+        "labels": ("electrostatics",),
+        "material_props": ("relpermittivity",),
+        "ground": ("ground",),
+        "excitation": ("terminal", "electricpotential", "floatingpotential"),
+        "results": ("es.normE", "es.V"),
+    },
+    "electric_currents": {
+        "labels": ("electriccurrents", "conductivemedia"),
+        "material_props": ("electricconductivity",),
+        "ground": ("ground",),
+        "excitation": ("terminal", "electricpotential", "currentdensity"),
+        "results": ("ec.normJ", "ec.V"),
+    },
+    "darcy_flow": {
+        "labels": ("darcyslaw", "darcy"),
+        "material_props": ("permeability", "porosity", "dynamicviscosity"),
+        "driving": ("pressure", "massflux"),
+        "results": ("dl.p", "dl.U"),
+    },
+    "magnetic_fields": {
+        "labels": ("magneticfields", "inductioncurrents"),
+        "material_props": ("mur",),
+        "driving": ("coil", "externalcurrentdensity"),
+        "results": ("mf.normB", "mf.intWm"),
+    },
+}
+
+
+def _normalize(text: str) -> str:
+    return (text or "").lower().replace(" ", "")
+
+
+def _physics_kind(type_name: str) -> str:
+    text = _normalize(type_name)
+    for key, rule in _PHYSICS_RULES.items():
+        if any(_normalize(label) in text for label in rule["labels"]):
+            return key
+    return ""
+
+
+def _feature_facts(physics) -> list[dict[str, Any]]:
+    out = []
+    for ft in _tags(physics.feature()):
+        feat = physics.feature(ft)
+        out.append(
+            {
+                "tag": ft,
+                "type": str(_safe(lambda feat=feat: feat.getType()) or ""),
+                "selection": _safe(
+                    lambda feat=feat: [int(x) for x in feat.selection().entities()]
+                ),
+            }
+        )
+    return out
+
+
+def _collect_facts(j, model) -> dict[str, Any]:
+    facts: dict[str, Any] = {
+        "components": [],
+        "geometry": [],
+        "materials": [],
+        "physics": [],
+        "meshes": [],
+        "studies": [],
+        "solutions": _safe(model.solutions) or [],
+        "problems": _safe(model.problems) or [],
+    }
+    for ctag in _tags(j.modelNode()):
+        comp = j.modelNode(ctag)
+        facts["components"].append(ctag)
+        for gtag in _tags(comp.geom()):
+            g = comp.geom(gtag)
+            facts["geometry"].append(
+                {
+                    "tag": gtag,
+                    "domains": _safe(g.getNDomains),
+                    "boundaries": _safe(g.getNBoundaries),
+                }
+            )
+        for mtag in _tags(comp.material()):
+            mat = comp.material(mtag)
+            props: dict[str, str] = {}
+            for gname in _tags(mat.propertyGroup()):
+                pg = mat.propertyGroup(gname)
+                for key in _MATERIAL_KEYS:
+                    value = _material_value(pg, key)
+                    if value is not None:
+                        props[key] = value
+            facts["materials"].append(
+                {
+                    "tag": mtag,
+                    "properties": props,
+                    "domains": _safe(
+                        lambda mat=mat: [int(x) for x in mat.selection().entities()]
+                    ),
+                }
+            )
+        for ptag in _tags(comp.physics()):
+            p = comp.physics(ptag)
+            facts["physics"].append(
+                {
+                    "tag": ptag,
+                    "type": str(_safe(lambda p=p: p.getType()) or ""),
+                    "features": _feature_facts(p),
+                }
+            )
+        for mtag in _tags(comp.mesh()):
+            facts["meshes"].append(
+                {"tag": mtag, "stats": _mesh_stats(comp.mesh(mtag))}
+            )
+    for stag in _tags(j.study()):
+        st = j.study(stag)
+        steps = []
+        for ft in _tags(st.feature()):
+            steps.append(
+                {
+                    "tag": ft,
+                    "type": str(
+                        _safe(lambda ft=ft, st=st: st.feature(ft).getType()) or ""
+                    ),
+                }
+            )
+        facts["studies"].append({"tag": stag, "steps": steps})
+    return facts
+
+
+def _infer_physics_type(facts: dict[str, Any]) -> str:
+    for item in facts["physics"]:
+        kind = _physics_kind(item["type"])
+        if kind:
+            return kind
+    return "general"
+
+
+def _diagnose_model(model, requested_type: str = "", include_results: bool = False):
+    j = model.java
+    facts = _collect_facts(j, model)
+    known = set(_PHYSICS_RULES)
+    if requested_type and requested_type != "general" and requested_type not in known:
+        raise ValueError(
+            f"未知 physics_type：{requested_type}，可用：{sorted(known)} 或 general"
+        )
+    inferred = requested_type or _infer_physics_type(facts)
+    sections: dict[str, dict[str, Any]] = {
+        name: {"issues": [], "warnings": []}
+        for name in ("geometry", "materials", "physics", "boundaries", "mesh", "study", "results")
+    }
+    sections["results"]["values"] = {}
+    issues: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    def add(
+        section: str,
+        level: str,
+        code: str,
+        message: str,
+        hint: str | None = None,
+        details: Any = None,
+    ) -> None:
+        item: dict[str, Any] = {
+            "code": code,
+            "section": section,
+            "message": message,
+        }
+        if hint:
+            item["hint"] = hint
+        if details is not None:
+            item["details"] = details
+        sections[section][level].append(item)
+        if level == "issues":
+            issues.append(item)
+        else:
+            warnings.append(message)
+
+    # 几何
+    if not facts["components"]:
+        add("geometry", "issues", "missing_component", "模型没有组件。", "先用 comsol_geometry 创建几何。")
+    if not facts["geometry"]:
+        add("geometry", "issues", "missing_geometry", "没有几何序列。", "用 comsol_geometry create 后 action=run。")
+    else:
+        domains = sum(int(g.get("domains") or 0) for g in facts["geometry"])
+        boundaries = sum(int(g.get("boundaries") or 0) for g in facts["geometry"])
+        if domains == 0:
+            add("geometry", "issues", "geometry_not_built", "几何没有域，可能还没 run。", "运行 comsol_geometry action=run。")
+        if boundaries == 0:
+            add("geometry", "issues", "no_boundaries", "几何没有边界。")
+
+    # 材料
+    if not facts["materials"]:
+        add("materials", "issues", "missing_material", "没有材料。", "用 comsol_material create preset=... 或 properties。")
+    else:
+        rule = _PHYSICS_RULES.get(inferred)
+        if rule and rule.get("material_props"):
+            missing = [
+                prop
+                for prop in rule["material_props"]
+                if not any(prop in m["properties"] for m in facts["materials"])
+            ]
+            if missing:
+                add(
+                    "materials",
+                    "warnings",
+                    "material_properties_not_detected",
+                    f"未从材料属性组读到 {missing}；COMSOL 可能仍已设置，建议检查。",
+                    "用 comsol_material action=list 或 comsol_inspect 确认。",
+                )
+        if not any(m.get("domains") for m in facts["materials"]):
+            add("materials", "warnings", "material_selection_empty", "材料没有选择域。")
+
+    # 物理场
+    if not facts["physics"]:
+        add("physics", "issues", "missing_physics", "没有物理场接口。", "用 comsol_physics add_interface。")
+    else:
+        kinds = [_physics_kind(p["type"]) for p in facts["physics"]]
+        if requested_type and requested_type not in kinds:
+            add(
+                "physics",
+                "issues",
+                "physics_mismatch",
+                f"请求 {requested_type}，实际物理场：{[p['type'] for p in facts['physics']]}",
+            )
+        for p in facts["physics"]:
+            kind = _physics_kind(p["type"])
+            rule = _PHYSICS_RULES.get(kind)
+            # 选择为空的边界特征不算生效；None 表示元数据不可读，保留为“不确定”
+            active_types = {
+                _normalize(f["type"])
+                for f in p["features"]
+                if f["type"]
+                and (f["selection"] is None or len(f["selection"]) > 0)
+            }
+            relevant: set[str] = set()
+            if rule:
+                for key in (
+                    "driving",
+                    "reference",
+                    "constraints",
+                    "loads",
+                    "inlet",
+                    "outlet",
+                    "ground",
+                    "excitation",
+                ):
+                    relevant.update(_normalize(v) for v in rule.get(key, ()))
+            for f in p["features"]:
+                if f["type"] and _normalize(f["type"]) in relevant and not f["selection"]:
+                    add(
+                        "boundaries",
+                        "warnings",
+                        "empty_selection",
+                        f"特征 {p['tag']}/{f['tag']}（{f['type']}）选择为空。",
+                        "用 comsol_physics update_feature 绑定边界编号或命名选择。",
+                    )
+
+            if kind == "heat_transfer":
+                if not active_types & {_normalize(v) for v in rule["driving"]}:
+                    add(
+                        "boundaries",
+                        "issues",
+                        "heat_no_driving_condition",
+                        "热传导没有温度/热流/对流/热源等驱动条件。",
+                        "用 comsol_physics add_feature 加 TemperatureBoundary 或 HeatFluxBoundary。",
+                    )
+                elif not active_types & {_normalize(v) for v in rule["reference"]}:
+                    add(
+                        "boundaries",
+                        "warnings",
+                        "heat_no_temperature_reference",
+                        "只有热流/热源，没有温度或对流参考，绝对温度可能不确定。",
+                    )
+            elif kind == "solid_mechanics":
+                if not active_types & {_normalize(v) for v in rule["constraints"]}:
+                    add(
+                        "boundaries",
+                        "issues",
+                        "solid_missing_constraint",
+                        "固体力学没有 Fixed/Roller/PrescribedDisplacement 约束，可能出现刚体位移。",
+                    )
+                if not active_types & {_normalize(v) for v in rule["loads"]}:
+                    add(
+                        "boundaries",
+                        "warnings",
+                        "solid_no_load",
+                        "没有检测到载荷；解出的应力可能是平凡解。",
+                    )
+            elif kind == "fluid_flow":
+                if not active_types & {_normalize(v) for v in rule["inlet"]}:
+                    add("boundaries", "issues", "flow_missing_inlet", "流动没有入口边界。")
+                if not active_types & {_normalize(v) for v in rule["outlet"]}:
+                    add("boundaries", "issues", "flow_missing_outlet", "流动没有出口/压力参考。")
+            elif kind in ("electrostatics", "electric_currents"):
+                if not active_types & {_normalize(v) for v in rule["ground"]}:
+                    add("boundaries", "warnings", "missing_ground", "没有 Ground/参考电位，电位可能欠定。")
+                if not active_types & {_normalize(v) for v in rule["excitation"]}:
+                    add("boundaries", "issues", "missing_excitation", "没有 Terminal/ElectricPotential/电流激励。")
+            elif kind == "darcy_flow":
+                if not active_types & {_normalize(v) for v in rule["driving"]}:
+                    add("boundaries", "issues", "darcy_no_driving", "Darcy 流动没有压力/质量通量驱动。")
+            elif kind == "magnetic_fields" and not active_types & {
+                _normalize(v) for v in rule["driving"]
+            }:
+                add(
+                    "boundaries",
+                    "warnings",
+                    "magnetic_excitation_not_detected",
+                    "未检测到 Coil/ExternalCurrentDensity；若模型已求解，需人工确认激励。",
+                )
+
+    # 网格
+    built = [
+        m for m in facts["meshes"] if int(m["stats"].get("elements") or 0) > 0
+    ]
+    if not facts["meshes"]:
+        add("mesh", "issues", "missing_mesh", "没有网格序列。", "用 comsol_mesh action=build。")
+    elif not built:
+        add("mesh", "issues", "mesh_not_built", "网格存在但没有单元，可能还没 build。", "运行 comsol_mesh action=build。")
+    for m in built:
+        minq = m["stats"].get("min_quality")
+        meanq = m["stats"].get("mean_quality")
+        if minq is not None and minq < 0.1:
+            add("mesh", "warnings", "low_min_quality", f"网格 {m['tag']} 最小质量 {minq}，局部可能畸变。")
+        if meanq is not None and meanq < 0.3:
+            add("mesh", "warnings", "low_mean_quality", f"网格 {m['tag']} 平均质量 {meanq}。")
+
+    # 研究
+    if not facts["studies"]:
+        add("study", "issues", "missing_study", "没有研究（study）。", "用 comsol_study action=create。")
+    else:
+        for s in facts["studies"]:
+            if not s["steps"]:
+                add("study", "issues", "study_without_step", f"研究 {s['tag']} 没有求解步骤。")
+        if not facts["solutions"]:
+            add("study", "warnings", "not_solved", "研究存在但还没有解。", "运行 comsol_solve。")
+
+    # 结果（可选求值）
+    if include_results:
+        rule = _PHYSICS_RULES.get(inferred)
+        expressions = list(rule["results"]) if rule else []
+        values: dict[str, Any] = {}
+        if not facts["solutions"]:
+            add("results", "issues", "no_solution_for_results", "没有解，无法验证结果表达式。")
+        elif not expressions:
+            add("results", "warnings", "no_result_expression", "没有该物理场的标准结果表达式。")
+        else:
+            for expression in expressions:
+                try:
+                    data = model.evaluate(expression)
+                    if np is None:
+                        values[expression] = {"size": None, "value": str(data)[:200]}
+                        continue
+                    arr = np.asarray(data, dtype=float)
+                    if arr.size == 0:
+                        add("results", "warnings", "empty_result", f"{expression} 求值为空。")
+                        continue
+                    finite = bool(np.isfinite(arr).all())
+                    values[expression] = {
+                        "size": int(arr.size),
+                        "min": float(np.nanmin(arr)),
+                        "max": float(np.nanmax(arr)),
+                        "mean": float(np.nanmean(arr)),
+                        "finite": finite,
+                    }
+                    if not finite:
+                        add("results", "warnings", "non_finite_result", f"{expression} 含 NaN/Inf。")
+                except Exception as exc:
+                    add("results", "warnings", "result_eval_failed", f"{expression} 求值失败：{exc}")
+        sections["results"]["values"] = values
+
+    # 推荐与下一步
+    recommendations: list[dict[str, Any]] = []
+    if built:
+        recommendations.append(
+            {"code": "mesh_convergence", "message": "定量结果前做一次网格独立性检查。"}
+        )
+    if facts["materials"]:
+        recommendations.append(
+            {"code": "unit_check", "message": "检查材料值是否带单位，尤其是 mm/cm 与 Pa/GPa。"}
+        )
+    if facts["solutions"] and inferred in _PHYSICS_RULES:
+        recommendations.append(
+            {
+                "code": "result_expressions",
+                "message": "评估该物理场的标准结果表达式。",
+                "expressions": list(_PHYSICS_RULES[inferred]["results"]),
+            }
+        )
+
+    next_steps: list[dict[str, str]] = []
+    if not facts["components"] or not facts["geometry"] or not any(
+        int(g.get("domains") or 0) > 0 for g in facts["geometry"]
+    ):
+        next_steps.append(
+            {"step": "geometry", "tool": "comsol_geometry", "hint": "创建几何并 action=run。"}
+        )
+    elif not facts["materials"]:
+        next_steps.append(
+            {"step": "materials", "tool": "comsol_material", "hint": "创建材料并绑定域。"}
+        )
+    elif not facts["physics"]:
+        next_steps.append(
+            {"step": "physics", "tool": "comsol_physics", "hint": "添加与目标匹配的物理场。"}
+        )
+    elif any(item["section"] == "physics" for item in issues):
+        next_steps.append(
+            {"step": "physics", "tool": "comsol_physics", "hint": "修正物理场接口或类型。"}
+        )
+    elif any(item["section"] == "boundaries" for item in issues):
+        next_steps.append(
+            {"step": "boundaries", "tool": "comsol_physics", "hint": "补齐边界/域条件并绑定选择。"}
+        )
+    elif not built:
+        next_steps.append(
+            {"step": "mesh", "tool": "comsol_mesh", "hint": "构建网格并检查质量。"}
+        )
+    elif not facts["studies"]:
+        next_steps.append(
+            {"step": "study", "tool": "comsol_study", "hint": "创建稳态/瞬态研究。"}
+        )
+    elif any(item["section"] == "study" for item in issues):
+        next_steps.append(
+            {"step": "study", "tool": "comsol_study", "hint": "给研究补求解步骤。"}
+        )
+    elif facts["problems"]:
+        next_steps.append(
+            {"step": "problems", "tool": "comsol_inspect", "hint": "先处理 COMSOL 报告的问题，再求解。"}
+        )
+    elif not facts["solutions"]:
+        next_steps.append(
+            {"step": "solve", "tool": "comsol_solve", "hint": "运行研究；长任务用 background=true。"}
+        )
+    else:
+        next_steps.append(
+            {"step": "results", "tool": "comsol_eval", "hint": "求值并出图；必要时 include_results=true 再体检。"}
+        )
+
+    summary = {
+        "components": facts["components"],
+        "geometry": facts["geometry"],
+        "materials": [
+            {"tag": m["tag"], "properties": sorted(m["properties"])}
+            for m in facts["materials"]
+        ],
+        "physics": [{"tag": p["tag"], "type": p["type"]} for p in facts["physics"]],
+        "meshes": facts["meshes"],
+        "studies": facts["studies"],
+        "solutions": facts["solutions"],
+        "problems": facts["problems"],
+    }
+    return {
+        "model": model.name(),
+        "physics_type": inferred,
+        "ok": not facts["problems"] and not issues,
+        "valid": not facts["problems"] and not issues,
+        "problems": facts["problems"],
+        "components": facts["components"],
+        "solutions": facts["solutions"],
+        "checks": [item["message"] for item in issues],
+        "issues": issues,
+        "warnings": warnings,
+        "sections": sections,
+        "recommendations": recommendations,
+        "next_steps": next_steps,
+        "model_summary": summary,
+    }
+
+
 @mcp.tool(
     description=(
-        "模型体检：列出 COMSOL 报告的问题（未定义变量、空选择、几何/网格问题），"
-        "并检查是否缺几何、物理场、材料、网格、研究或解。求解失败后先跑这个。"
+        "模型体检/求解前预检。检查几何、材料、物理场、边界条件、网格、研究和结果，"
+        "返回 sections/issues/warnings/recommendations/next_steps。"
+        "physics_type 可指定 heat_transfer/solid_mechanics/fluid_flow/electrostatics/"
+        "electric_currents/darcy_flow/magnetic_fields；include_results=true 会试算标准结果表达式。"
+        "求解失败或出图前先跑这个。"
     )
 )
-def comsol_diagnose() -> str:
+def comsol_diagnose(physics_type: str = "", include_results: bool = False) -> str:
     def job():
         model = _need_model()
-        j = model.java
-        report: dict[str, Any] = {
-            "model": model.name(),
-            "problems": _safe(model.problems) or [],
-            "checks": [],
-            "warnings": [],
-        }
-        comps = _tags(j.modelNode())
-        report["components"] = comps
-        if not comps:
-            report["checks"].append("模型没有组件")
-        for ctag in comps:
-            comp = j.modelNode(ctag)
-            geoms = _tags(comp.geom())
-            if not geoms:
-                report["checks"].append(f"{ctag}: 没有几何")
-            else:
-                g = comp.geom(geoms[0])
-                nd = _safe(g.getNDomains) or 0
-                if nd == 0:
-                    report["checks"].append(f"{ctag}: 几何没有任何域，是否忘了 run？")
-            if not _tags(comp.physics()):
-                report["checks"].append(f"{ctag}: 没有物理场")
-            if not _tags(comp.material()):
-                report["checks"].append(f"{ctag}: 没有材料")
-            if not _tags(comp.mesh()):
-                report["checks"].append(f"{ctag}: 没有网格")
-        studies = _tags(j.study())
-        if not studies:
-            report["checks"].append("没有研究（study）")
-        report["solutions"] = _safe(model.solutions) or []
-        if not report["solutions"]:
-            report["warnings"].append("还没有求解结果")
-        report["ok"] = not report["problems"] and not report["checks"]
-        return report
+        return _diagnose_model(model, physics_type, include_results)
 
     try:
-        return _json(WORKER.call(job, timeout=120))
+        return _json(WORKER.call(job, timeout=300, operation="diagnose"))
     except Exception as exc:
+        _set(last_error=str(exc))
         return _json(_error_payload(exc))
 
 
@@ -1817,7 +2315,7 @@ def comsol_material(
                     "dynamicviscosity",
                 ):
                     value = _safe(
-                        lambda key=key, m=m: str(m.propertyGroup("def").get(key))
+                        lambda key=key, m=m: _material_value(m.propertyGroup("def"), key)
                     )
                     if value not in (None, "", "0.0"):
                         props[key] = value
