@@ -938,18 +938,26 @@ def _save_hint(code: str) -> str:
 @mcp.tool(
     description=(
         "保存当前模型。path 为空时存回原文件；提供 path 时另存为。"
+        "version=true 时在文件名后加时间戳（如 model_20261207-140000.mph），保留迭代历史。"
         "backup=true 时先把旧文件复制为 .bak-时间戳（不移动原文件），保存失败不会破坏原文件。"
         "返回 ok/error_code；SAVE_LOCKED 表示文件可能被 Desktop 打开。"
     )
 )
-def comsol_save(path: str = "", backup: bool = True) -> str:
+def comsol_save(path: str = "", backup: bool = True, version: bool = False) -> str:
     def job():
         model = _need_model()
         target = _resolve(path) if path else None
         if target is None:
-            if not _has_file(model):
-                raise ValueError("模型尚未保存过，请提供 path。")
-            target = Path(str(model.file()))
+            if _has_file(model):
+                target = Path(str(model.file()))
+            elif version:
+                name = _safe(lambda: model.name()) or "model"
+                target = OUT_DIR / f"{name}.mph"
+            else:
+                raise ValueError("模型尚未保存过，请提供 path；或 version=true 让工具生成路径。")
+        if version:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            target = target.with_name(f"{target.stem}_{stamp}{target.suffix}")
         target.parent.mkdir(parents=True, exist_ok=True)
         backup_path = None
         if backup and target.exists():
@@ -1026,6 +1034,7 @@ def comsol_save(path: str = "", backup: bool = True) -> str:
         return {
             "ok": True,
             "saved": str(target),
+            "versioned": version,
             "backup": str(backup_path) if backup_path else None,
             "backup_created": backup_path is not None,
             "save_succeeded": True,
@@ -2363,6 +2372,121 @@ def comsol_material(
         return _json(_error_payload(exc))
 
 
+def _node_value(node, key: str) -> Any:
+    """读取 COMSOL 节点的属性值；不假设存在 get()。"""
+    for method in ("getString", "getDouble", "getInt", "getBoolean", "getStringArray"):
+        fn = getattr(node, method, None)
+        if fn is None:
+            continue
+        try:
+            value = fn(key)
+        except Exception:
+            continue
+        if value is None:
+            continue
+        if method == "getStringArray":
+            try:
+                return [str(x) for x in value]
+            except Exception:
+                return str(value)
+        text = str(value)
+        return text if len(text) <= 300 else text[:300] + "..."
+    return None
+
+
+@mcp.tool(
+    description=(
+        "列出 COMSOL 节点的可设置属性名和当前值，写 properties 前先查，避免猜属性名。"
+        "kind=physics_feature 需要 physics+feature；geometry_feature/mesh_feature 需要 tag；"
+        "material 需要 tag（可选 group，默认 def）；study_step 需要 tag+feature。"
+        "返回 type/properties/count，属性值超长会截断。"
+    )
+)
+def comsol_properties(
+    kind: str = "physics_feature",
+    component: str = "",
+    physics: str = "",
+    tag: str = "",
+    feature: str = "",
+    group: str = "def",
+) -> str:
+    def job():
+        model = _need_model()
+        j = model.java
+        ctag = component or _first_component(j)
+        comp = j.modelNode(ctag)
+        kind_lower = kind.lower()
+        context: dict[str, Any] = {}
+
+        if kind_lower == "physics_feature":
+            if not physics or not feature:
+                raise ValueError("physics_feature 需要 physics 和 feature。")
+            node = comp.physics(physics).feature(feature)
+            context = {"physics": physics, "feature": feature}
+        elif kind_lower == "geometry_feature":
+            if not tag:
+                raise ValueError("geometry_feature 需要 tag。")
+            geoms = _tags(comp.geom())
+            if not geoms:
+                raise RuntimeError("组件没有几何。")
+            node = comp.geom(geoms[0]).feature(tag)
+            context = {"geometry": geoms[0], "feature": tag}
+        elif kind_lower == "material":
+            if not tag:
+                raise ValueError("material 需要 tag。")
+            node = comp.material(tag).propertyGroup(group)
+            context = {"material": tag, "group": group}
+        elif kind_lower == "mesh_feature":
+            if not tag:
+                raise ValueError("mesh_feature 需要 tag。")
+            meshes = _tags(comp.mesh())
+            if not meshes:
+                raise RuntimeError("组件没有网格。")
+            node = comp.mesh(meshes[0]).feature(tag)
+            context = {"mesh": meshes[0], "feature": tag}
+        elif kind_lower == "study_step":
+            if not tag or not feature:
+                raise ValueError("study_step 需要 tag（研究）和 feature（步骤）。")
+            node = j.study(tag).feature(feature)
+            context = {"study": tag, "feature": feature}
+        else:
+            raise ValueError(
+                "未知 kind：可用 physics_feature/geometry_feature/material/"
+                "mesh_feature/study_step"
+            )
+
+        names = [str(x) for x in node.properties()]
+        properties = []
+        for name in names[:200]:
+            item: dict[str, Any] = {"name": name}
+            value = _node_value(node, name)
+            if value is not None:
+                item["value"] = value
+            try:
+                allowed = node.getAllowedPropertyValues(name)
+                if allowed is not None:
+                    values = [str(x) for x in allowed][:30]
+                    if values:
+                        item["allowed"] = values
+            except Exception:
+                pass
+            properties.append(item)
+
+        return {
+            "kind": kind_lower,
+            "component": ctag,
+            "type": _safe(lambda: str(node.getType())),
+            "properties": properties,
+            "count": len(properties),
+            **context,
+        }
+
+    try:
+        return _json(WORKER.call(job, timeout=120, operation="properties"))
+    except Exception as exc:
+        return _json(_error_payload(exc))
+
+
 def _parameter_unit(j, name: str) -> str:
     """从参数定义里取单位，例如 '373.15[K]' -> 'K'。"""
     try:
@@ -3400,6 +3524,51 @@ def comsol_screenshot(file: str = "") -> str:
                 win32gui.ShowWindow(hwnd, 6)  # SW_MINIMIZE，恢复用户原来的状态
             except Exception:
                 pass
+
+
+# --------------------------------------------------------------------------
+# MCP resources（只读，适合客户端直接读取，不占工具列表）
+# --------------------------------------------------------------------------
+
+
+@mcp.resource(
+    "comsol://status",
+    name="COMSOL status",
+    description="COMSOL 连接、当前模型、busy/job、Worker 最近任务。",
+    mime_type="application/json",
+)
+def resource_status() -> str:
+    return comsol_status()
+
+
+@mcp.resource(
+    "comsol://model/tree",
+    name="COMSOL model tree",
+    description="当前模型结构：参数、几何、物理场、材料、网格、研究、结果。",
+    mime_type="application/json",
+)
+def resource_model_tree() -> str:
+    return comsol_inspect()
+
+
+@mcp.resource(
+    "comsol://model/parameters",
+    name="COMSOL parameters",
+    description="当前模型的全局参数。",
+    mime_type="application/json",
+)
+def resource_model_parameters() -> str:
+    return comsol_params()
+
+
+@mcp.resource(
+    "comsol://model/validation",
+    name="COMSOL validation",
+    description="当前模型的求解前验证报告（sections/issues/warnings/next_steps）。",
+    mime_type="application/json",
+)
+def resource_model_validation() -> str:
+    return comsol_diagnose()
 
 
 # --------------------------------------------------------------------------

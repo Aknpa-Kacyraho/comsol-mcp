@@ -140,7 +140,7 @@ except protocol messages.
 | `comsol_stop` | Disconnect and optionally shut the server down |
 | `comsol_open` | Open a `.mph` file or create a new model |
 | `comsol_use` | Switch the active model when several are loaded |
-| `comsol_save` | Save or save-as; copies a timestamped backup before writing and reports `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` instead of losing the original |
+| `comsol_save` | Save or save-as; `version=true` writes `<name>_<timestamp>.mph`; copies a timestamped backup before writing and reports `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` instead of losing the original |
 | `comsol_inspect` | Structured model tree: parameters, geometry, physics, selections, materials, mesh, studies, results |
 | `comsol_geometry` | Create/update/delete/build geometry features: Block, Cylinder, Sphere, Rectangle, Circle, Import, booleans |
 | `comsol_physics` | Create physics interfaces and features, bind selections, set properties |
@@ -148,6 +148,7 @@ except protocol messages.
 | `comsol_diagnose` | Pre-solve validation: geometry, materials, physics-specific boundary checks, mesh quality, study/result state; returns `sections`, `issues`, `warnings`, `recommendations`, `next_steps` |
 | `comsol_help` | Offline cheat sheets for geometry, heat, solid, flow, electrostatics, selection, mesh |
 | `comsol_material` | Materials from built-in presets (copper/aluminum/steel/silicon/water/air) or custom properties |
+| `comsol_properties` | List settable property names and current values for physics/geometry/material/mesh/study nodes before writing `properties` |
 | `comsol_params` | Read or set global parameters (`200[A]`, `1.5[mm]`, ...) |
 | `comsol_sweep` | Add a parametric sweep (parameter names + value lists, units inferred) |
 | `comsol_mesh` | Mesh sequences: feature tree, global size levels, local `Size` refinement, FreeTri/FreeQuad/Map/Sweep, boundary layers, quality stats |
@@ -172,6 +173,15 @@ except protocol messages.
 - `comsol_status` also reports worker liveness, the current task, and recent task results.
 
 Details and troubleshooting: [docs/STABILITY.md](docs/STABILITY.md).
+
+## MCP resources
+
+Read-only resources, no tool call needed:
+
+- `comsol://status` — connection, current model, busy/job, worker tasks
+- `comsol://model/tree` — parameters, geometry, physics, materials, mesh, studies, results
+- `comsol://model/parameters` — global parameters
+- `comsol://model/validation` — pre-solve validation report
 
 ## Live desktop sharing
 
@@ -209,7 +219,7 @@ python examples\plate_with_holes.py
 
 ## Escape hatch
 
-Anything the 25 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
+Anything the 26 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
 
 ```python
 ht = java.modelNode('comp1').physics('ht')

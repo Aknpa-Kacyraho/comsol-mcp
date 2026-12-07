@@ -5,6 +5,7 @@
     python tests/validate_test.py
 """
 
+import asyncio
 import json
 import os
 import sys
@@ -63,6 +64,14 @@ def main():
     props = mat["materials"][0]["properties"]
     check("material properties readable", "thermalconductivity" in props, str(props))
 
+    schema = call(
+        "comsol_properties",
+        kind="geometry_feature",
+        tag="r1",
+    )
+    schema_names = {item["name"] for item in schema.get("properties", [])}
+    check("schema geometry properties", "size" in schema_names and "pos" in schema_names, str(sorted(schema_names)[:10]))
+
     call("comsol_physics", action="add_interface", physics_type="HeatTransfer", tag="ht")
     before = call("comsol_diagnose")
     check("physics inferred", before.get("physics_type") == "heat_transfer", str(before.get("physics_type")))
@@ -78,8 +87,22 @@ def main():
          tag="temp_hot", named_selection="left", properties={"T0": "373.15[K]"})
     call("comsol_physics", action="add_feature", physics="ht", feature_type="TemperatureBoundary",
          tag="temp_cold", named_selection="right", properties={"T0": "293.15[K]"})
+
+    feat_schema = call("comsol_properties", kind="physics_feature", physics="ht", feature="temp_hot")
+    feat_props = {item["name"]: item.get("value") for item in feat_schema.get("properties", [])}
+    check("schema physics feature T0", feat_props.get("T0") == "373.15[K]", str(feat_props.get("T0")))
+
+    mat_schema = call("comsol_properties", kind="material", tag="mat1")
+    mat_names = {item["name"] for item in mat_schema.get("properties", [])}
+    check("schema material properties", "thermalconductivity" in mat_names, str(sorted(mat_names)[:10]))
+
     call("comsol_mesh", action="build", level=5)
     call("comsol_study", action="create", study="std1", study_type="Stationary")
+
+    mesh_schema = call("comsol_properties", kind="mesh_feature", tag="size")
+    check("schema mesh feature", mesh_schema.get("count", 0) > 0, str(mesh_schema.get("error")))
+    study_schema = call("comsol_properties", kind="study_step", tag="std1", feature="stat")
+    check("schema study step", study_schema.get("count", 0) > 0, str(study_schema.get("error")))
 
     setup = call("comsol_diagnose")
     check("setup valid before solve", setup.get("ok") is True, str(setup.get("issues")))
@@ -102,6 +125,29 @@ def main():
     values = after.get("sections", {}).get("results", {}).get("values") or {}
     check("result T evaluated", bool(values.get("T", {}).get("finite")), str(values.get("T")))
     check("next step results", (after.get("next_steps") or [{}])[0].get("step") == "results", str(after.get("next_steps")))
+
+    versioned = call("comsol_save", path=str(HOME / "validate.mph"), version=True)
+    check("versioned save ok", versioned.get("versioned") is True and Path(versioned.get("saved", "")).exists(), str(versioned.get("saved")))
+    check("versioned name has timestamp", "_" in Path(versioned.get("saved", "")).stem, str(versioned.get("saved")))
+
+    status_res = json.loads(s.resource_status())
+    tree_res = json.loads(s.resource_model_tree())
+    param_res = json.loads(s.resource_model_parameters())
+    validation_res = json.loads(s.resource_model_validation())
+    check("resource status", status_res.get("connected") is True)
+    check("resource model tree", isinstance(tree_res, dict) and "components" in tree_res, str(list(tree_res)[:8]))
+    check("resource parameters", isinstance(param_res, dict) and "parameters" in param_res, str(list(param_res)[:8]))
+    check("resource validation", "sections" in validation_res and "next_steps" in validation_res)
+
+    resources = asyncio.run(s.mcp.list_resources())
+    uris = {str(item.uri) for item in resources}
+    expected = {
+        "comsol://status",
+        "comsol://model/tree",
+        "comsol://model/parameters",
+        "comsol://model/validation",
+    }
+    check("MCP resources registered", expected <= uris, str(sorted(uris)))
 
     # 去掉两个温度边界，驱动条件消失
     call("comsol_physics", action="remove_feature", physics="ht", tag="temp_hot")

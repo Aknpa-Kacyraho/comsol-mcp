@@ -115,6 +115,12 @@ comsol_solve
 comsol_diagnose include_results=true
 ```
 
+## 配套工具
+
+- `comsol_properties`：列出物理场特征/几何特征/材料属性组/网格特征/研究步骤的可设置属性名和当前值；写 `properties` 前先查。
+- `comsol_save(version=true)`：生成 `<name>_<timestamp>.mph`，保留迭代历史；保存后模型的当前文件路径会指向这个新文件。
+- MCP resources：`comsol://status`、`comsol://model/tree`、`comsol://model/parameters`、`comsol://model/validation`，客户端可直接读取。
+
 ## 已知边界
 
 - 规则是**启发式**，不是物理正确性证明；它不能验证控制方程、边界值是否物理合理、网格是否收敛。
@@ -133,4 +139,8 @@ comsol_diagnose include_results=true
 - 求解前 `include_results=true` 报 `no_solution_for_results`；
 - 求解后 `T` 有限、`ok=true`；
 - 删除两个温度边界后重新报 `heat_no_driving_condition`；
-- 材料物性可读。
+- 选择为空的温度边界不算有效驱动；
+- 材料物性可读；
+- `comsol_properties` 查询 physics/geometry/material/mesh/study 属性；
+- 四个 MCP resources 直接读取和注册；
+- `comsol_save(version=true)` 生成带时间戳文件。

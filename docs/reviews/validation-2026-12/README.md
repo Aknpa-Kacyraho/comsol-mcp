@@ -1,4 +1,4 @@
-# 验证优先改造记录（v0.4.6）
+# 验证优先改造记录（v0.4.7）
 
 ## 调研
 
@@ -30,24 +30,40 @@
 
 ## 测试
 
-- `validate_test.py`：57.9s（最终含空选择用例），`all checks passed`。
+- `validate_test.py`：50.4s，`all checks passed`。
 - 全量 8 个套件：**8/8 exit=0**
-  - smoke 55.8s
-  - modeling 55.3s
-  - full 62s
-  - edge 38.7s
-  - mesh 39.4s
-  - boolean 37.5s
-  - stability 55.4s
-  - validate 60.7s
-- 空选择修复后额外重跑 modeling / full / validate：全部 `all checks passed`。
+  - smoke 46.9s
+  - modeling 42.2s
+  - full 46.7s
+  - edge 31.7s
+  - mesh 33.8s
+  - boolean 31.0s
+  - stability 43.5s
+  - validate 50.4s
+- `validate_test` 还覆盖：physics/geometry/material/mesh/study 属性查询；四个 MCP resource 直接读取 + `mcp.list_resources()` 注册；版本化保存。
 - `ruff` / `py_compile`：通过。
 
 ## 外部评审
 
 2026-12-07 计划提交 ChatGPT 网页评审，但 browse 扩展处于 `paired-offline`（浏览器未连接），本轮**没有执行 GPT 评审**。因此本记录只声明本地测试证据，不声称获得外部 APPROVE。
 
+## 第二轮：属性目录 / resources / 版本化保存
+
+在验证器之后，继续搬 wjc9011 的「可发现性」设计：
+
+- `comsol_properties`：运行时列出 physics_feature / geometry_feature / material / mesh_feature / study_step 的属性名和当前值；避免 AI 猜属性名。
+- MCP resources：`comsol://status`、`comsol://model/tree`、`comsol://model/parameters`、`comsol://model/validation`；只读，不占工具列表。
+- `comsol_save(version=true)`：生成 `<name>_<timestamp>.mph`，保留迭代历史。
+
+验证：
+
+- `validate_test` 覆盖 geometry/material/physics feature/mesh/study 属性查询；
+- 四个 resource 直接读取 + `mcp.list_resources()` 注册检查；
+- 版本化保存文件名/存在性检查；
+- 全量 8 个套件 8/8 通过（见 `logs/v047_all_summary.txt`）。
+
 ## 未做
+
 
 - 有状态的 workflow manager（用 `next_steps` 轻量替代）；
 - RAG / 向量知识库；

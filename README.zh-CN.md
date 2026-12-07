@@ -134,7 +134,7 @@ python tests\validate_test.py
 | `comsol_stop` | 断开并可选择关闭 server |
 | `comsol_open` | 打开 `.mph` 或新建模型 |
 | `comsol_use` | 多模型时切换当前操作对象 |
-| `comsol_save` | 保存/另存：写前复制带时间戳的备份；失败返回 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED`，不主动删除原文件 |
+| `comsol_save` | 保存/另存：`version=true` 生成 `<name>_<timestamp>.mph`；写前复制备份；失败返回 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED`，不主动删除原文件 |
 | `comsol_inspect` | 模型结构树：参数、几何、物理场、选择、材料、网格、研究、结果 |
 | `comsol_geometry` | 通用几何：Block/Cylinder/Sphere/Rectangle/Circle/Import/布尔运算的增删改与构建 |
 | `comsol_physics` | 通用物理场：建接口、加特征、绑选择、设属性 |
@@ -142,6 +142,7 @@ python tests\validate_test.py
 | `comsol_diagnose` | 求解前预检：几何、材料、物理场边界条件、网格质量、研究和结果状态；返回 `sections`/`issues`/`warnings`/`recommendations`/`next_steps` |
 | `comsol_help` | 离线速查：几何、传热、结构、流动、静电、选择、网格的属性名 |
 | `comsol_material` | 材料：内置铜/铝/钢/硅/水/空气预设，或自定义物性 |
+| `comsol_properties` | 列出物理场/几何/材料/网格/研究节点的可设置属性名和当前值；写 `properties` 前先查 |
 | `comsol_params` | 读写全局参数（支持 `200[A]`、`1.5[mm]`） |
 | `comsol_sweep` | 参数扫描（参数名 + 取值列表，自动推断单位） |
 | `comsol_mesh` | 网格：特征树、全局尺寸 1–9、局部 Size 细化、FreeTri/FreeQuad/Map/Sweep、边界层、质量统计 |
@@ -166,6 +167,15 @@ python tests\validate_test.py
 - `comsol_status` 还会报告 worker 存活、当前任务和最近任务结果。
 
 详细边界和排查：[docs/STABILITY.md](docs/STABILITY.md)。
+
+## MCP resources
+
+只读资源，不需要调用工具：
+
+- `comsol://status` — 连接、当前模型、busy/job、Worker 任务
+- `comsol://model/tree` — 参数、几何、物理场、材料、网格、研究、结果
+- `comsol://model/parameters` — 全局参数
+- `comsol://model/validation` — 求解前验证报告
 
 ## 实时共享会话
 
@@ -198,7 +208,7 @@ python examples\plate_with_holes.py
 
 ## 逃生舱示例
 
-25 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
+26 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
 
 ```python
 ht = java.modelNode('comp1').physics('ht')
