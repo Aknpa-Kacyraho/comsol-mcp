@@ -150,6 +150,7 @@ python tests\validate_test.py
 | `comsol_solve` | 运行研究，支持后台模式；返回 `job_id` 并跟踪 running/completed/failed |
 | `comsol_eval` | 表达式求值，返回 min/max/mean |
 | `comsol_plot` | 任意表达式出表面图并导出 PNG |
+| `comsol_report` | 生成 Markdown 报告（参数、几何、材料、网格、验证、结果统计）+ PNG |
 | `comsol_export` | 场量导出 CSV（含 x/y/z 坐标） |
 | `comsol_model` | 列出、卸载、重命名已加载模型 |
 | `comsol_python` | 执行 Python，直接调 COMSOL Java API |
@@ -208,7 +209,7 @@ python examples\plate_with_holes.py
 
 ## 逃生舱示例
 
-26 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
+27 个工具覆盖不到的操作，都可以用 `comsol_python` 完成（可用 `model`、`java`、`client`、`mph`、`np`）：
 
 ```python
 ht = java.modelNode('comp1').physics('ht')

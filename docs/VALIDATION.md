@@ -120,6 +120,7 @@ comsol_diagnose include_results=true
 - `comsol_properties`：列出物理场特征/几何特征/材料属性组/网格特征/研究步骤的可设置属性名和当前值；写 `properties` 前先查。
 - `comsol_save(version=true)`：生成 `<name>_<timestamp>.mph`，保留迭代历史；保存后模型的当前文件路径会指向这个新文件。
 - MCP resources：`comsol://status`、`comsol://model/tree`、`comsol://model/parameters`、`comsol://model/validation`，客户端可直接读取。
+- `comsol_report`：生成 Markdown 报告（参数/几何/材料/物理/网格/验证/结果统计）+ 结果 PNG，适合课程报告和存档。
 
 ## 已知边界
 

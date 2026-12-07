@@ -3284,6 +3284,238 @@ def comsol_plot(
         return _json(_error_payload(exc))
 
 
+def _md_table(headers: list[str], rows: list[list[Any]]) -> str:
+    def cell(value: Any) -> str:
+        return str(value).replace("|", "\\|").replace("\n", " ")
+
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in rows:
+        lines.append("| " + " | ".join(cell(value) for value in row) + " |")
+    return "\n".join(lines)
+
+
+@mcp.tool(
+    description=(
+        "生成当前模型的 Markdown 报告 + 结果图，适合课程报告/存档。"
+        "包含参数、几何、材料、物理场、网格、研究、验证 issues/warnings/next_steps，"
+        "以及指定表达式的 min/max/mean；expressions 为空时按物理场选标准表达式。"
+        "file 为空时写到 out/report_<model>_<timestamp>.md。"
+    )
+)
+def comsol_report(
+    expressions: list[str] | None = None,
+    file: str = "",
+    unit: str = "",
+    include_plot: bool = True,
+    image_width: int = 900,
+    image_height: int = 650,
+) -> str:
+    def job():
+        model = _need_model()
+        j = model.java
+        facts = _collect_facts(j, model)
+        diag = _diagnose_model(model)
+        inferred = diag.get("physics_type") or "general"
+        exprs = [str(item) for item in (expressions or [])]
+        if not exprs:
+            exprs = list(_PHYSICS_RULES.get(inferred, {}).get("results", []))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = (
+            _resolve(file)
+            if file
+            else OUT_DIR / f"report_{_slug(model.name())}_{stamp}.md"
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        params = {}
+        for name in j.param().varnames():
+            key = str(name)
+            params[key] = _safe(lambda key=key: j.param().get(key))
+
+        result_rows: list[list[Any]] = []
+        if facts["solutions"]:
+            for expression in exprs:
+                try:
+                    kwargs = {"unit": unit} if unit else {}
+                    data = model.evaluate(expression, **kwargs)
+                    if np is None:
+                        result_rows.append([expression, "-", "-", "-", "-", str(data)[:100]])
+                        continue
+                    arr = np.asarray(data, dtype=float)
+                    if arr.size == 0:
+                        result_rows.append([expression, 0, "-", "-", "-", "empty"])
+                        continue
+                    result_rows.append(
+                        [
+                            expression,
+                            int(arr.size),
+                            f"{float(np.nanmin(arr)):.6g}",
+                            f"{float(np.nanmax(arr)):.6g}",
+                            f"{float(np.nanmean(arr)):.6g}",
+                            "ok" if bool(np.isfinite(arr).all()) else "NaN/Inf",
+                        ]
+                    )
+                except Exception as exc:
+                    result_rows.append([expression, "-", "-", "-", "-", f"error: {str(exc)[:120]}"])
+
+        image_path = None
+        if include_plot and exprs and facts["solutions"]:
+            image_target = OUT_DIR / f"report_{_slug(model.name())}_{stamp}.png"
+            try:
+                plot = json.loads(
+                    comsol_plot(
+                        expression=exprs[0],
+                        unit=unit,
+                        title=f"{model.name()} — {exprs[0]}",
+                        file=str(image_target),
+                        width=image_width,
+                        height=image_height,
+                    )
+                )
+                if plot.get("exists"):
+                    image_path = plot.get("image")
+            except Exception:
+                image_path = None
+
+        issue_lines = [
+            f"- `{item.get('code', '?')}`: {item.get('message', '')}"
+            for item in diag.get("issues", [])
+        ] or ["- 无"]
+        warning_lines = [f"- {item}" for item in diag.get("warnings", [])] or ["- 无"]
+        next_lines = [
+            f"- **{item.get('step')}** → `{item.get('tool')}`：{item.get('hint', '')}"
+            for item in diag.get("next_steps", [])
+        ] or ["- 无"]
+
+        geometry_rows = [
+            [item.get("tag"), item.get("domains"), item.get("boundaries")]
+            for item in facts["geometry"]
+        ]
+        material_rows = [
+            [
+                item["tag"],
+                ", ".join(f"{key}={value}" for key, value in sorted(item["properties"].items()))
+                or "未读到物性",
+            ]
+            for item in facts["materials"]
+        ]
+        physics_rows = [
+            [item["tag"], item["type"], len(item["features"])]
+            for item in facts["physics"]
+        ]
+        mesh_rows = [
+            [
+                item["tag"],
+                item["stats"].get("elements"),
+                item["stats"].get("min_quality"),
+                item["stats"].get("mean_quality"),
+            ]
+            for item in facts["meshes"]
+        ]
+        study_rows = [
+            [
+                item["tag"],
+                ", ".join(f"{step['tag']}:{step['type']}" for step in item["steps"]),
+            ]
+            for item in facts["studies"]
+        ]
+        param_rows = [[key, value] for key, value in sorted(params.items())]
+
+        validation_status = (
+            "通过"
+            if diag.get("ok") and not diag.get("warnings")
+            else ("通过（有警告）" if diag.get("ok") else "需检查")
+        )
+        lines = [
+            f"# COMSOL 模型报告：{model.name()}",
+            "",
+            f"- 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            f"- 文件：`{model.file() if _has_file(model) else '未保存'}`",
+            f"- 物理场类型：`{inferred}`",
+            f"- 验证状态：{validation_status}",
+            "",
+            "## 参数",
+            "",
+            _md_table(["名称", "值"], param_rows) if param_rows else "无全局参数。",
+            "",
+            "## 几何",
+            "",
+            _md_table(["tag", "domains", "boundaries"], geometry_rows)
+            if geometry_rows
+            else "无几何。",
+            "",
+            "## 材料",
+            "",
+            _md_table(["tag", "属性"], material_rows) if material_rows else "无材料。",
+            "",
+            "## 物理场",
+            "",
+            _md_table(["tag", "type", "feature 数"], physics_rows)
+            if physics_rows
+            else "无物理场。",
+            "",
+            "## 网格",
+            "",
+            _md_table(["tag", "单元", "minQ", "meanQ"], mesh_rows)
+            if mesh_rows
+            else "无网格。",
+            "",
+            "## 研究",
+            "",
+            _md_table(["tag", "步骤"], study_rows) if study_rows else "无研究。",
+            "",
+            "## 验证",
+            "",
+            "### Issues",
+            "",
+            "\n".join(issue_lines),
+            "",
+            "### Warnings",
+            "",
+            "\n".join(warning_lines),
+            "",
+            "### Next steps",
+            "",
+            "\n".join(next_lines),
+            "",
+            "## 结果",
+            "",
+            f"解：{', '.join(str(item) for item in facts['solutions']) or '尚未求解'}",
+            "",
+            _md_table(["expression", "size", "min", "max", "mean", "status"], result_rows)
+            if result_rows
+            else "没有可求值的结果表达式。",
+        ]
+        if image_path:
+            try:
+                link = Path(image_path).relative_to(target.parent).as_posix()
+            except ValueError:
+                link = Path(image_path).as_posix()
+            lines += ["", f"![{exprs[0]}]({link})"]
+        lines += [
+            "",
+            "> 报告由 comsol-mcp 生成；验证是启发式预检，不代替物理正确性、网格独立性检查。",
+            "",
+        ]
+        target.write_text("\n".join(lines), encoding="utf-8")
+        return {
+            "report": str(target),
+            "image": image_path,
+            "expressions": exprs,
+            "physics_type": inferred,
+            "validation_ok": bool(diag.get("ok")),
+            "size_bytes": target.stat().st_size,
+        }
+
+    try:
+        return _json(WORKER.call(job, timeout=600, operation="report"))
+    except Exception as exc:
+        return _json(_error_payload(exc))
+
+
 def _model_dim(j) -> int:
     for ctag in _tags(j.modelNode()):
         for gtag in _tags(j.modelNode(ctag).geom()):

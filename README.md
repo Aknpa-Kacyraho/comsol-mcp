@@ -156,6 +156,7 @@ except protocol messages.
 | `comsol_solve` | Run a study, foreground or background; returns `job_id` and tracks running/completed/failed |
 | `comsol_eval` | Evaluate an expression, return min/max/mean |
 | `comsol_plot` | Render a surface plot of any expression and export PNG |
+| `comsol_report` | Generate a Markdown report (parameters, geometry, materials, mesh, validation, result stats) plus a PNG |
 | `comsol_export` | Export field values (with x/y/z coordinates) to CSV |
 | `comsol_model` | List, remove from memory, or rename loaded models |
 | `comsol_python` | Execute Python against the COMSOL Java API |
@@ -219,7 +220,7 @@ python examples\plate_with_holes.py
 
 ## Escape hatch
 
-Anything the 26 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
+Anything the 27 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
 
 ```python
 ht = java.modelNode('comp1').physics('ht')

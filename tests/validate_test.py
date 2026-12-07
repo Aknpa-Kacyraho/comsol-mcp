@@ -130,6 +130,15 @@ def main():
     check("versioned save ok", versioned.get("versioned") is True and Path(versioned.get("saved", "")).exists(), str(versioned.get("saved")))
     check("versioned name has timestamp", "_" in Path(versioned.get("saved", "")).stem, str(versioned.get("saved")))
 
+    report = call("comsol_report", expressions=["T"], file=str(HOME / "report.md"))
+    report_path = Path(report.get("report", ""))
+    check("report generated", report_path.exists(), str(report_path))
+    check(
+        "report has result section",
+        "## 结果" in report_path.read_text(encoding="utf-8") and "T" in report_path.read_text(encoding="utf-8"),
+    )
+    check("report image generated", bool(report.get("image")) and Path(report["image"]).exists(), str(report.get("image")))
+
     status_res = json.loads(s.resource_status())
     tree_res = json.loads(s.resource_model_tree())
     param_res = json.loads(s.resource_model_parameters())

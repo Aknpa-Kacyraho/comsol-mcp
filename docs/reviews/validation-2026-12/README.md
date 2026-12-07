@@ -1,4 +1,4 @@
-# 验证优先改造记录（v0.4.7）
+# 验证优先改造记录（v0.4.8）
 
 ## 调研
 
@@ -30,17 +30,17 @@
 
 ## 测试
 
-- `validate_test.py`：50.4s，`all checks passed`。
+- `validate_test.py`：54.3s，`all checks passed`。
 - 全量 8 个套件：**8/8 exit=0**
-  - smoke 46.9s
-  - modeling 42.2s
-  - full 46.7s
-  - edge 31.7s
-  - mesh 33.8s
-  - boolean 31.0s
-  - stability 43.5s
-  - validate 50.4s
-- `validate_test` 还覆盖：physics/geometry/material/mesh/study 属性查询；四个 MCP resource 直接读取 + `mcp.list_resources()` 注册；版本化保存。
+  - smoke 43.5s
+  - modeling 43.4s
+  - full 45.8s
+  - edge 31.8s
+  - mesh 32.8s
+  - boolean 32.2s
+  - stability 43.9s
+  - validate 54.3s
+- `validate_test` 覆盖：physics/geometry/material/mesh/study 属性查询；四个 MCP resource 直接读取 + 注册；版本化保存；`comsol_report` 文件/结果段/PNG。
 - `ruff` / `py_compile`：通过。
 
 ## 外部评审
@@ -62,7 +62,18 @@
 - 版本化保存文件名/存在性检查；
 - 全量 8 个套件 8/8 通过（见 `logs/v047_all_summary.txt`）。
 
+## 第三轮：结果报告
+
+从 XiaoSe532/comsol-codex-mcp 的「result packaging」和课程报告需求出发：
+
+- `comsol_report`：生成 Markdown 报告 + PNG；包含参数、几何、材料、物理场、网格、研究、验证 issues/warnings/next_steps、结果 min/max/mean。
+- 复用现有 `comsol_plot`，不新增 COMSOL API 依赖。
+- 报告文件默认 `out/report_<model>_<timestamp>.md`，图片同目录。
+
+验证：`validate_test` 检查报告存在、包含结果段、PNG 存在；全量 8 个套件见 `logs/v048_all_summary.txt`。
+
 ## 未做
+
 
 
 - 有状态的 workflow manager（用 `next_steps` 轻量替代）；
