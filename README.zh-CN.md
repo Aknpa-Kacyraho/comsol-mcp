@@ -149,7 +149,7 @@ python tests\validate_test.py
 | `comsol_study` | 研究：列出/新建研究步骤（稳态/瞬态/特征频率/频域），设置 `tlist`/`freq` 等属性 |
 | `comsol_solve` | 运行研究，支持后台模式；返回 `job_id` 并跟踪 running/completed/failed |
 | `comsol_eval` | 表达式求值，返回 min/max/mean |
-| `comsol_plot` | 任意表达式出表面图并导出 PNG |
+| `comsol_plot` | 1D 线图或 2D/3D 表面图，任意表达式导出 PNG；`dataset` 可选参数化解 |
 | `comsol_report` | 生成 Markdown 报告（参数、几何、材料、网格、验证、结果统计）+ PNG |
 | `comsol_export` | 场量导出 CSV（含 x/y/z 坐标） |
 | `comsol_model` | 列出、卸载、重命名已加载模型 |
@@ -270,6 +270,7 @@ flux.set('q0', '1e4[W/m^2]')
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — 建模全流程速查：参数、几何、布尔、选择、材料、物理场、研究
 - [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — 网格手册：尺寸等级、单元类型、映射网格与边组、局部细化、边界层、质量判断、网格独立性
 - [docs/VALIDATION.md](docs/VALIDATION.md) — 求解前验证：物理场边界预检、材料/网格/研究检查、`include_results` 结果求值
+- [docs/TRANSMISSION-LINE.md](docs/TRANSMISSION-LINE.md) — 1D 传输线/四分之一波长变换器的建模步骤与 API 坑
 - [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — 用户 / 设计师 / 工程师自检
 - [examples/](examples/) — 可运行脚本：起 server、Desktop 打开模型、2D 局部加密网格、走 MCP 工具层的带孔板
 

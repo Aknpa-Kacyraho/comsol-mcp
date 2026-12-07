@@ -155,7 +155,7 @@ except protocol messages.
 | `comsol_study` | List/create studies and steps (Stationary/Transient/Eigenfrequency/Frequency), set step properties |
 | `comsol_solve` | Run a study, foreground or background; returns `job_id` and tracks running/completed/failed |
 | `comsol_eval` | Evaluate an expression, return min/max/mean |
-| `comsol_plot` | Render a surface plot of any expression and export PNG |
+| `comsol_plot` | Render a 1D line graph or 2D/3D surface plot of any expression and export PNG; `dataset` selects parametric solutions |
 | `comsol_report` | Generate a Markdown report (parameters, geometry, materials, mesh, validation, result stats) plus a PNG |
 | `comsol_export` | Export field values (with x/y/z coordinates) to CSV |
 | `comsol_model` | List, remove from memory, or rename loaded models |
@@ -281,6 +281,7 @@ See [docs/SELF-CHECK.md](docs/SELF-CHECK.md) for the checklist and what was fixe
 - [docs/MODELING-CHEATSHEET.md](docs/MODELING-CHEATSHEET.md) — end-to-end modeling checklist: parameters, geometry, booleans, selections, materials, physics, studies
 - [docs/MESH-GUIDE.md](docs/MESH-GUIDE.md) — meshing handbook: size levels, element types, mapped meshes and edge groups, local refinement, boundary layers, quality, mesh independence
 - [docs/VALIDATION.md](docs/VALIDATION.md) — pre-solve validation: physics-specific boundary checks, material/mesh/study checks, `include_results`
+- [docs/TRANSMISSION-LINE.md](docs/TRANSMISSION-LINE.md) — 1D transmission line / quarter-wave transformer recipe and API pitfalls
 - [docs/SELF-CHECK.md](docs/SELF-CHECK.md) — user / designer / engineer review
 - [examples/](examples/) — runnable scripts: server startup, Desktop model, graded 2D mesh, full MCP-layer plate with holes
 

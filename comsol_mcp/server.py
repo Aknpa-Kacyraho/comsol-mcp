@@ -2259,6 +2259,16 @@ HELP_TOPICS: dict[str, str] = {
         "质量看 stats 的 min_quality/mean_quality：>0.3 好，0.1-0.3 一般，<0.01 要查原因。"
         "做网格独立性时逐级加密（level 8/6/5/4），对比目标量变化。"
     ),
+    "transmission_line": (
+        "1D：comsol_geometry dimension=1，Interval 用 properties={'specify':'coord','coord':['0','d1','d1+d2']} "
+        "一次生成两段域；comsol_physics add_interface physics_type=TransmissionLine。"
+        "两个 TransmissionLineEquation 分别选 domain 1/2，属性 L/C；LumpedPort 选 point 1，"
+        "PortName/PortExcitation=on/Zref；TerminatingImpedance 选 point 3，ZL=ZL。"
+        "Frequency study 用 properties={'plist':'f0'}（不是 freq）。1D 网格必须加 Edge 特征（selection=[1,2], entity_dim=1），"
+        "否则单元数为 0。1D 线图用 comsol_plot(expression='abs(V)', dataset='dset2')，x 轴自动用 x。"
+        "S11 变量是 tl.S11 / tl.S11dB（裸 S11 未定义）；画 S11-vs-d2 时 Global 图设 xdata='expr'、xdataexpr='d2'。"
+        "Smith 图：result().create('pg_smith','SmithGroup')，子特征 ReflectionGraph，expr='tl.S11'，data='dset2'。"
+    ),
     "study": (
         "用 comsol_study 建研究：action=create study_type=Stationary/Transient/"
         "Eigenfrequency/Frequency，properties 写 step 属性（瞬态 tlist='range(0,1,10)'，"
@@ -2275,7 +2285,7 @@ HELP_TOPICS: dict[str, str] = {
 @mcp.tool(
     description=(
         "COMSOL 建模速查，不访问 COMSOL。topic 可选 geometry/heat/solid/flow/"
-        "electrostatics/selection/mesh/study/sweep。写模型前先查，能少踩属性名和单位的坑。"
+        "electrostatics/selection/mesh/transmission_line/study/sweep。写模型前先查，能少踩属性名和单位的坑。"
     )
 )
 def comsol_help(topic: str = "geometry") -> str:
@@ -3228,7 +3238,8 @@ def comsol_eval(expression: str, unit: str = "", dataset: str = "") -> str:
 @mcp.tool(
     description=(
         "画结果图并导出 PNG。expression 例如 'T'；unit 如 'degC'；title 为图标题。"
-        "自动按模型维度创建 2D/3D 表面图，file 为空时输出到 out/ 目录。返回图片路径。"
+        "自动按模型维度创建 1D 线图或 2D/3D 表面图；1D 的 x 轴用 x 坐标，"
+        "参数化扫描可传 dataset='dset2' 显示多条曲线；file 为空时输出到 out/。"
     )
 )
 def comsol_plot(
@@ -3238,12 +3249,13 @@ def comsol_plot(
     file: str = "",
     width: int = 900,
     height: int = 650,
+    dataset: str = "",
 ) -> str:
     def job():
         model = _need_model()
         j = model.java
         dim = _model_dim(j)
-        plot_type = "PlotGroup3D" if dim == 3 else "PlotGroup2D"
+        plot_type = "PlotGroup3D" if dim == 3 else ("PlotGroup1D" if dim == 1 else "PlotGroup2D")
         pg_tag = "pg_mcp"
         if pg_tag in _tags(j.result()):
             j.result().remove(pg_tag)
@@ -3252,11 +3264,40 @@ def comsol_plot(
             pg.label(title or expression)
         except Exception:  # 标签重名时忽略，不影响导出的图
             pass
-        surf = pg.create("surf1", "Surface")
-        surf.set("expr", expression)
-        if unit:
-            surf.set("unit", unit)
-        pg.run()
+
+        curves = None
+        if dim == 1:
+            # 1D 模型不能用 Surface；LineGraph 需要显式 x 轴和域选择
+            line = pg.create("lngr1", "LineGraph")
+            line.set("expr", expression)
+            if unit:
+                line.set("unit", unit)
+            line.set("xdata", "expr")
+            line.set("xdataexpr", "x")
+            comps = _tags(j.modelNode())
+            if comps:
+                comp = j.modelNode(comps[0])
+                geoms = _tags(comp.geom())
+                if geoms:
+                    geom_tag = geoms[0]
+                    domains = int(_safe(comp.geom(geom_tag).getNDomains) or 0)
+                    if domains:
+                        line.selection().geom(geom_tag, _jint(1))
+                        line.selection().set(list(range(1, domains + 1)))
+                else:
+                    raise RuntimeError("1D 模型没有几何。")
+            if dataset:
+                pg.set("data", dataset)
+            pg.run()
+            curves = _safe(lambda: int(line.getInt("linecount")))
+        else:
+            surf = pg.create("surf1", "Surface")
+            surf.set("expr", expression)
+            if unit:
+                surf.set("unit", unit)
+            if dataset:
+                pg.set("data", dataset)
+            pg.run()
 
         target = _resolve(file) if file else OUT_DIR / f"plot_{_slug(expression)}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -3272,6 +3313,9 @@ def comsol_plot(
         return {
             "expression": expression,
             "unit": unit or None,
+            "dimension": dim,
+            "curves": curves,
+            "dataset": dataset or None,
             "plot_group": pg_tag,
             "image": str(target),
             "exists": target.exists(),
