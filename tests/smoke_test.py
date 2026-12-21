@@ -71,7 +71,7 @@ b1 = j.modelNode('comp1').physics('ht').create('temp1', 'TemperatureBoundary', 1
 b1.selection().set([1])
 b1.set('T0', '373.15[K]')
 b2 = j.modelNode('comp1').physics('ht').create('temp2', 'TemperatureBoundary', 1)
-b2.selection().set([3])
+b2.selection().set([4])
 b2.set('T0', '293.15[K]')
 j.study().create('std1').create('stat', 'Stationary')
 'built'
@@ -87,7 +87,16 @@ j.study().create('std1').create('stat', 'Stationary')
     check("solved", "elapsed_s" in solved, f"{solved.get('elapsed_s')}s")
 
     ev = call("comsol_eval", expression="T", unit="degC")
-    check("eval range", ev.get("max", 0) > ev.get("min", 0), f"{ev.get('min')}..{ev.get('max')}")
+    check("eval range", abs(ev.get("max", 0) - 100) < 0.01 and abs(ev.get("min", 0) - 20) < 0.01, f"{ev.get('min')}..{ev.get('max')}")
+
+    phasor = call("comsol_eval", expression="(3+4*i)*T", dataset="dset1")
+    check("complex magnitude", phasor.get("statistic") == "magnitude"
+          and abs(phasor["max"] - 5 * 373.15) < 0.01)
+    table = call("comsol_export", expression="(3+4*i)*T", file="complex.csv",
+                 dataset="dset1", axis_expression="x")
+    check("complex csv", table.get("columns") == [
+        "index", "x", "real((3+4*i)*T)", "imag((3+4*i)*T)"
+    ])
 
     plot = call("comsol_plot", expression="T", unit="degC")
     check("plot exported", plot.get("exists") is True)

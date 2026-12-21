@@ -21,6 +21,24 @@ MCP 客户端（opencode / Claude Desktop / Cline / ...）
 - **长求解不阻塞**：后台求解 + 状态轮询。
 - **安全保存**：覆盖前自动生成 `.bak-时间戳` 备份。
 
+## 0.5.0 使用说明
+
+重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.5.0`。`version` 仍表示 COMSOL 版本。
+
+- `comsol_eval` 和 `comsol_export` 的 `dataset` 支持数据集标签或名称，同名时优先匹配标签。留空使用默认数据集。
+- 求值、诊断和报告对复数按模统计。求值返回 `statistic="magnitude"`，复数标量的 `value` 包含 `real` 和 `imag`。统计排除非有限值，数量见 `nonfinite_count`，无有效值时统计量为 `null`。
+- 导出复数会生成实部和虚部两列。默认只写与结果形状一致的空间坐标，省略的轴见 `skipped_axes`。显式指定的轴无法对齐时，工具会在打开文件前报错。
+- 有操作执行或排队时，求解会返回 `MODEL_BUSY`。等当前操作完成后确认活动模型再提交。后台失败可用 `last_solve.job_id` 核对。
+- 同一服务内连续使用 `version=true` 保存，同秒重名自动追加 `-2`、`-3`。多个服务应使用不同输出路径。
+
+例如，先确认扫频解所在的数据集，再按实际标签导出复数反射系数。
+
+```python
+comsol_export(expression="tl.S11", dataset="dset4", axis_expression="freq", file="out/S11.csv")
+```
+
+离线回归测试可运行 `python -B -m unittest discover -s tests -p "test_*.py"`。真实求解验证使用 `python tests/smoke_test.py`。
+
 ## 环境要求
 
 | | |

@@ -28,9 +28,13 @@ import subprocess
 import threading
 import time
 import traceback
+import uuid
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
+
+from comsol_mcp import __version__
+from comsol_mcp.results import evaluate_options, summarize
 
 BASE = Path(os.environ.get("COMSOL_MCP_HOME", Path.cwd())).resolve()
 LOG_DIR = BASE / "logs"
@@ -120,6 +124,7 @@ from mcp.server.mcpserver import MCPServer
 
 mcp = MCPServer(
     "comsol",
+    version=__version__,
     instructions=(
         "驱动本机 COMSOL Multiphysics。典型流程：comsol_start -> comsol_open "
         "-> comsol_inspect -> comsol_params/comsol_python 改模型 -> comsol_mesh "
@@ -203,7 +208,11 @@ class ModelBusy(RuntimeError):
     def __init__(self, job: str, elapsed: float) -> None:
         self.job = job
         self.retry_after_s = 30
-        self.hint = "求解进行中；等 comsol_status 显示 busy=false 后再调用。"
+        self.hint = (
+            "请等 comsol_status 显示 worker.current 为空且 pending=0 后再提交求解。"
+            if job == "worker"
+            else "求解进行中；等 comsol_status 显示 busy=false 后再调用。"
+        )
         super().__init__(
             f"模型正忙（{job}，已运行 {elapsed:.0f}s）；{self.hint}"
         )
@@ -315,39 +324,44 @@ class Worker:
                 self._current = None
             log.exception("COMSOL worker thread died")
 
-    def _busy_info(self) -> tuple[bool, str, float]:
-        with STATE_LOCK:
-            busy = bool(STATE.get("busy"))
-            job = str(STATE.get("job") or "solve")
-            started = STATE.get("job_started") or time.time()
-        return busy, job, max(0.0, time.time() - float(started))
-
-    def call(self, fn, timeout: float | None = None, operation: str = ""):
+    def _enqueue(self, fn, operation, box, done, solve_id):
         _touch()
-        if threading.current_thread() is self._thread:
-            return fn()
-        if self._fatal:
-            raise WorkerDead(self._fatal)
-        if not self._thread.is_alive():
-            raise WorkerDead("线程已退出")
-        busy, job, elapsed = self._busy_info()
-        if busy:
-            raise ModelBusy(job, elapsed)
-
+        if self._fatal or not self._thread.is_alive():
+            raise WorkerDead(self._fatal or "线程已退出")
         task_id, task = self._new_task(operation or _op_name(fn))
+        with STATE_LOCK:
+            if STATE.get("busy"):
+                started = STATE.get("job_started") or time.time()
+                raise ModelBusy(str(STATE.get("job") or "solve"), time.time() - started)
+            with self._lock:
+                if solve_id and (self._current or self._pending):
+                    raise ModelBusy("worker", 0)
+                try:
+                    self._queue.put_nowait(
+                        (task_id, task["operation"], fn, box, done, task["submitted_at"])
+                    )
+                except queue.Full:
+                    raise WorkerOverloaded(self._pending) from None
+                self._pending += 1
+                if solve_id:
+                    STATE.update(
+                        busy=True,
+                        job=solve_id,
+                        job_status="running",
+                        job_started=time.time(),
+                        last_error=None,
+                        last_solve=None,
+                    )
+        return task_id, task
+
+    def call(self, fn, timeout: float | None = None, operation: str = "", *, solve_id=None):
+        if threading.current_thread() is self._thread:
+            if solve_id:
+                raise RuntimeError("无法在 Worker 任务内嵌套求解。")
+            return fn()
         box: dict[str, Any] = {}
         done = threading.Event()
-        with self._lock:
-            self._pending += 1
-        try:
-            self._queue.put_nowait(
-                (task_id, task["operation"], fn, box, done, task["submitted_at"])
-            )
-        except queue.Full:
-            with self._lock:
-                self._pending = max(0, self._pending - 1)
-            log.warning("Worker queue full (pending=%s); rejecting %s", self._pending, task["operation"])
-            raise WorkerOverloaded(self._pending) from None
+        task_id, task = self._enqueue(fn, operation, box, done, solve_id)
 
         deadline = None if timeout is None else time.monotonic() + timeout
         while not done.is_set():
@@ -370,24 +384,8 @@ class Worker:
             raise box["error"]
         return box["result"]
 
-    def submit(self, fn, operation: str = "") -> str:
-        """把任务丢进队列，不等待结果。返回 task_id。"""
-        if self._fatal:
-            raise WorkerDead(self._fatal)
-        if not self._thread.is_alive():
-            raise WorkerDead("线程已退出")
-        task_id, task = self._new_task(operation or _op_name(fn))
-        with self._lock:
-            self._pending += 1
-        try:
-            self._queue.put_nowait(
-                (task_id, task["operation"], fn, {}, threading.Event(), task["submitted_at"])
-            )
-        except queue.Full:
-            with self._lock:
-                self._pending = max(0, self._pending - 1)
-            log.warning("Worker queue full (pending=%s); rejecting submit %s", self._pending, task["operation"])
-            raise WorkerOverloaded(self._pending) from None
+    def submit(self, fn, operation: str = "", *, solve_id=None) -> str:
+        task_id, _ = self._enqueue(fn, operation, {}, threading.Event(), solve_id)
         return task_id
 
     def active(self) -> bool:
@@ -700,6 +698,7 @@ def _connect_or_start(port: int, cores: int | None, version: str | None):
 )
 def comsol_status() -> str:
     data = _status_dict()
+    data["mcp_version"] = __version__
     data["worker"] = WORKER.status()
     if not data.get("connected"):
         reason = data.get("disconnected_reason")
@@ -939,11 +938,21 @@ def _save_hint(code: str) -> str:
     description=(
         "保存当前模型。path 为空时存回原文件；提供 path 时另存为。"
         "version=true 时在文件名后加时间戳（如 model_20261207-140000.mph），保留迭代历史。"
-        "backup=true 时先把旧文件复制为 .bak-时间戳（不移动原文件），保存失败不会破坏原文件。"
+        "同秒重名时在扩展名前追加 -2、-3 等序号。"
+        "backup=true 时先把旧文件复制为 .bak-时间戳（不移动原文件），备份失败则取消保存。"
         "返回 ok/error_code；SAVE_LOCKED 表示文件可能被 Desktop 打开。"
     )
 )
 def comsol_save(path: str = "", backup: bool = True, version: bool = False) -> str:
+    def unique_path(path: Path, marker: str) -> Path:
+        stem = f"{path.stem}{marker}{time.strftime('%Y%m%d-%H%M%S')}"
+        candidate = path.with_name(f"{stem}{path.suffix}")
+        index = 2
+        while candidate.exists() or candidate.is_symlink():
+            candidate = path.with_name(f"{stem}-{index}{path.suffix}")
+            index += 1
+        return candidate
+
     def job():
         model = _need_model()
         target = _resolve(path) if path else None
@@ -956,20 +965,11 @@ def comsol_save(path: str = "", backup: bool = True, version: bool = False) -> s
             else:
                 raise ValueError("模型尚未保存过，请提供 path；或 version=true 让工具生成路径。")
         if version:
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            target = target.with_name(f"{target.stem}_{stamp}{target.suffix}")
+            target = unique_path(target, "_")
         target.parent.mkdir(parents=True, exist_ok=True)
         backup_path = None
         if backup and target.exists():
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            candidate = target.with_name(f"{target.stem}.bak-{stamp}{target.suffix}")
-            index = 2
-            while candidate.exists():
-                candidate = target.with_name(
-                    f"{target.stem}.bak-{stamp}-{index}{target.suffix}"
-                )
-                index += 1
-            backup_path = candidate
+            backup_path = unique_path(target, ".bak-")
             try:
                 shutil.copy2(target, backup_path)
             except Exception as exc:
@@ -2021,22 +2021,11 @@ def _diagnose_model(model, requested_type: str = "", include_results: bool = Fal
             for expression in expressions:
                 try:
                     data = model.evaluate(expression)
-                    if np is None:
-                        values[expression] = {"size": None, "value": str(data)[:200]}
-                        continue
-                    arr = np.asarray(data, dtype=float)
-                    if arr.size == 0:
+                    if not np.size(data):
                         add("results", "warnings", "empty_result", f"{expression} 求值为空。")
                         continue
-                    finite = bool(np.isfinite(arr).all())
-                    values[expression] = {
-                        "size": int(arr.size),
-                        "min": float(np.nanmin(arr)),
-                        "max": float(np.nanmax(arr)),
-                        "mean": float(np.nanmean(arr)),
-                        "finite": finite,
-                    }
-                    if not finite:
+                    values[expression] = summarize(data)
+                    if not values[expression]["finite"]:
                         add("results", "warnings", "non_finite_result", f"{expression} 含 NaN/Inf。")
                 except Exception as exc:
                     add("results", "warnings", "result_eval_failed", f"{expression} 求值失败：{exc}")
@@ -2929,31 +2918,16 @@ def comsol_mesh(
         return _json(_error_payload(exc))
 
 
-def _begin_job(kind: str, operation: str = "") -> str:
-    """原子地占用求解槽位，避免两个后台求解同时提交。"""
-    job_id = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}"
+def _finish_job(job_id: str, ok: bool, result: Any = None, error: str | None = None) -> None:
     with STATE_LOCK:
-        if STATE.get("busy"):
-            started = STATE.get("job_started") or time.time()
-            raise ModelBusy(str(STATE.get("job") or "solve"), time.time() - started)
-        STATE.update(
-            busy=True,
-            job=job_id,
-            job_status="running",
-            job_started=time.time(),
-            last_error=None,
-            last_solve=None,
-        )
-    return job_id
-
-
-def _finish_job(ok: bool, result: Any = None, error: str | None = None) -> None:
-    with STATE_LOCK:
+        if STATE.get("job") != job_id:
+            return
         STATE.update(
             busy=False,
             job=None,
             job_status="completed" if ok else "failed",
             last_solve={
+                "job_id": job_id,
                 "ok": ok,
                 "result": result,
                 "error": error,
@@ -3123,44 +3097,29 @@ def comsol_solve(study: str = "", background: bool = False) -> str:
             raise ValueError(f"没有研究 {tag}，现有：{tags}")
         return model, tag
 
-    def run_solve(model, tag, job_id: str = ""):
-        j = model.java
-        if not job_id:
-            job_id = _begin_job("solve", tag)
-        t0 = time.time()
+    job_id = f"solve-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:12]}"
+
+    def run_solve():
         try:
-            j.study(tag).run()
-        except Exception as exc:
-            _finish_job(False, error=str(exc))
+            model, tag = prepare()
+            started = time.monotonic()
+            model.java.study(tag).run()
+            result = {
+                "job_id": job_id,
+                "study": tag,
+                "elapsed_s": round(time.monotonic() - started, 2),
+                "solutions": _safe(model.solutions),
+            }
+        except BaseException as exc:
+            _finish_job(job_id, False, error=str(exc))
             raise
-        result = {
-            "job_id": job_id,
-            "study": tag,
-            "elapsed_s": round(time.time() - t0, 2),
-            "solutions": _safe(model.solutions),
-        }
-        _finish_job(True, result=result)
+        _finish_job(job_id, True, result=result)
         return result
 
-    if background:
-        try:
-            job_id = _begin_job("solve", study or "auto")
-        except ModelBusy as exc:
-            return _json(_error_payload(exc))
-
-        def bg():
-            try:
-                model, tag = prepare()
-                run_solve(model, tag, job_id)
-            except Exception as exc:  # 后台任务必须自己记录失败，不能静默
-                _finish_job(False, error=str(exc))
-                log.exception("Background solve failed")
-
-        try:
-            task_id = WORKER.submit(bg, operation="solve")
-        except Exception as exc:
-            _finish_job(False, error=str(exc))
-            return _json(_error_payload(exc))
+    try:
+        if not background:
+            return _json(WORKER.call(run_solve, timeout=7200, operation="solve", solve_id=job_id))
+        task_id = WORKER.submit(run_solve, operation="solve", solve_id=job_id)
         return _json(
             {
                 "submitted": True,
@@ -3171,22 +3130,7 @@ def comsol_solve(study: str = "", background: bool = False) -> str:
                 "hint": "用 comsol_status 轮询 job_status；不要重复提交。",
             }
         )
-
-    try:
-        model, tag = WORKER.call(prepare, timeout=60, operation="solve:prepare")
-    except ModelBusy as exc:
-        return _json(_error_payload(exc))
     except Exception as exc:
-        _set(last_error=str(exc))
-        return _json(_error_payload(exc))
-
-    def run_prepared():
-        return run_solve(model, tag)
-
-    try:
-        return _json(WORKER.call(run_prepared, timeout=7200, operation="solve"))
-    except Exception as exc:
-        _set(last_error=str(exc))
         return _json(_error_payload(exc))
 
 
@@ -3198,7 +3142,7 @@ def comsol_solve(study: str = "", background: bool = False) -> str:
 @mcp.tool(
     description=(
         "对表达式求值并给出统计量（min/max/mean/size）。expression 例如 'T'、"
-        "'es.normE'、'solid.mises'；unit 可选，如 'degC'。dataset 为空时用默认数据集。"
+        "'es.normE'、'solid.mises'；unit 可选，如 'degC'。dataset 支持标签或名称，留空用默认。复数按模统计，标量保留实部和虚部。"
     )
 )
 def comsol_eval(expression: str, unit: str = "", dataset: str = "") -> str:
@@ -3206,33 +3150,19 @@ def comsol_eval(expression: str, unit: str = "", dataset: str = "") -> str:
         model = _need_model()
         if not (_safe(model.solutions) or []):
             raise RuntimeError("模型还没有求解结果，先运行 comsol_solve。")
-        kwargs: dict[str, Any] = {}
-        if unit:
-            kwargs["unit"] = unit
-        if dataset:
-            kwargs["dataset"] = dataset
-        data = model.evaluate(expression, **kwargs)
-        if np is not None:
-            arr = np.asarray(data, dtype=float)
-            if arr.size == 1:
-                return {"expression": expression, "value": float(arr.ravel()[0])}
-            return {
-                "expression": expression,
-                "unit": unit or None,
-                "size": int(arr.size),
-                "min": float(np.nanmin(arr)),
-                "max": float(np.nanmax(arr)),
-                "mean": float(np.nanmean(arr)),
-            }
-        return {"expression": expression, "values": str(data)}
+        options = evaluate_options(model, dataset, unit)
+        data = model.evaluate(expression, **options)
+        return {
+            "expression": expression,
+            "unit": unit or None,
+            "dataset": dataset or None,
+            **summarize(data),
+        }
 
     try:
-        return _json(WORKER.call(job, timeout=300))
+        return _json(WORKER.call(job, timeout=300, operation="eval"))
     except Exception as exc:
-        message = str(exc)
-        if "dataset" in message.lower():
-            message += "（模型可能还没有求解结果，先运行 comsol_solve）"
-        return _json({"error": message})
+        return _json(_error_payload(exc))
 
 
 @mcp.tool(
@@ -3385,23 +3315,16 @@ def comsol_report(
                 try:
                     kwargs = {"unit": unit} if unit else {}
                     data = model.evaluate(expression, **kwargs)
-                    if np is None:
-                        result_rows.append([expression, "-", "-", "-", "-", str(data)[:100]])
-                        continue
-                    arr = np.asarray(data, dtype=float)
-                    if arr.size == 0:
-                        result_rows.append([expression, 0, "-", "-", "-", "empty"])
-                        continue
-                    result_rows.append(
-                        [
-                            expression,
-                            int(arr.size),
-                            f"{float(np.nanmin(arr)):.6g}",
-                            f"{float(np.nanmax(arr)):.6g}",
-                            f"{float(np.nanmean(arr)):.6g}",
-                            "ok" if bool(np.isfinite(arr).all()) else "NaN/Inf",
-                        ]
-                    )
+                    stats = summarize(data)
+                    status = "ok" if stats["finite"] else f"非有限值 {stats['nonfinite_count']} 个"
+                    if stats.get("statistic") == "magnitude":
+                        status += "（按模统计）"
+                    result_rows.append([
+                        expression, stats["size"],
+                        *(f"{stats[k]:.6g}" if stats[k] is not None else "-"
+                          for k in ("min", "max", "mean")),
+                        status,
+                    ])
                 except Exception as exc:
                     result_rows.append([expression, "-", "-", "-", "-", f"error: {str(exc)[:120]}"])
 
@@ -3576,40 +3499,47 @@ def _slug(text: str) -> str:
 
 @mcp.tool(
     description=(
-        "把表达式在网格上的取值导出为 CSV（含索引与数值）。expression 如 'T'，"
-        "file 为输出路径（相对 comsol-bridge 目录）。适合后续用 Python/Excel 分析。"
+        "导出 CSV。dataset 可填标签或名称。复数拆为实部和虚部。"
+        "axis_expression 留空时尝试空间坐标，扫频可填 freq，轴形状必须匹配。"
     )
 )
-def comsol_export(expression: str, file: str, unit: str = "") -> str:
+def comsol_export(
+    expression: str, file: str, unit: str = "", dataset: str = "", axis_expression: str = ""
+) -> str:
     def job():
         model = _need_model()
-        kwargs: dict[str, Any] = {}
-        if unit:
-            kwargs["unit"] = unit
-        data = model.evaluate(expression, **kwargs)
-        arr = np.asarray(data, dtype=float).ravel() if np is not None else [data]
-        coords: dict[str, Any] = {}
-        for axis in ("x", "y", "z"):
-            values_axis = _safe(lambda axis=axis: model.evaluate(axis))
-            if values_axis is not None and np is not None:
-                try:
-                    coords[axis] = np.asarray(values_axis, dtype=float).ravel()
-                except Exception:
-                    pass
+        options = evaluate_options(model, dataset, unit)
+        data = np.asarray(model.evaluate(expression, **options))
+        if not data.size:
+            raise ValueError("表达式求值为空，未导出。")
+        options.pop("unit", None)
+        coords = {}
+        skipped = []
+        for axis in ([axis_expression] if axis_expression else ["x", "y", "z"]):
+            try:
+                values = np.real_if_close(np.asarray(model.evaluate(axis, **options)))
+                if values.shape != data.shape or np.iscomplexobj(values):
+                    raise ValueError(f"轴 {axis} 必须是与结果形状 {data.shape} 一致的实数数组。")
+                coords[axis] = values.ravel()
+            except Exception:
+                if axis_expression:
+                    raise
+                skipped.append(axis)
+        arr = data.ravel()
+        complex_data = np.iscomplexobj(data)
         target = _resolve(file)
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("w", newline="", encoding="utf-8-sig") as fh:
             writer = csv.writer(fh)
-            header = ["index"] + [axis for axis in ("x", "y", "z") if axis in coords] + [expression]
+            columns = [f"real({expression})", f"imag({expression})"] if complex_data else [expression]
+            header = ["index", *coords, *columns]
             writer.writerow(header)
             for i, value in enumerate(arr):
-                row = [i] + [
-                    float(coords[axis][i])
-                    for axis in ("x", "y", "z")
-                    if axis in coords and i < len(coords[axis])
-                ]
-                writer.writerow(row + [float(value)])
+                parts = [float(value.real), float(value.imag)] if complex_data else [float(value)]
+                writer.writerow([i, *(float(axis[i]) for axis in coords.values()), *parts])
         return {
+            "dataset": dataset or None,
+            "skipped_axes": skipped,
             "expression": expression,
             "unit": unit or None,
             "rows": len(arr),
