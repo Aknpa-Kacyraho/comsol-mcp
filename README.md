@@ -1,3 +1,5 @@
+**English** | [简体中文](README.zh-CN.md)
+
 # comsol-mcp
 
 An MCP server that lets AI assistants drive **COMSOL Multiphysics** on Windows: build geometry, set parameters, generate meshes, solve studies, evaluate fields, and export plots — while your COMSOL Desktop stays connected to the same live session.
@@ -20,6 +22,24 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **Escape hatch** — `comsol_python` runs arbitrary Python against the raw `com.comsol.model.Model` Java object, so nothing is out of reach.
 - **Long solves** — background solving with status polling instead of blocked tool calls.
 - **Safe saves** — timestamped `.bak-*` backups before overwriting a model.
+
+## 0.5.0 Notes
+
+After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.5.0`. `version` still reports the COMSOL version.
+
+- `dataset` in `comsol_eval` and `comsol_export` accepts a dataset label or name; if a label and a name collide, the label takes precedence. Leave it empty to use the default dataset.
+- Evaluation, diagnostics, and reports compute complex-valued statistics by magnitude. Evaluation returns `statistic="magnitude"`, and the `value` of a complex scalar includes `real` and `imag`. Statistics exclude non-finite values and report their count in `nonfinite_count`; when no valid values exist, the statistic is `null`.
+- Exporting complex values writes separate real and imaginary columns. By default only the spatial coordinates matching the result shape are written; omitted axes are listed in `skipped_axes`. When explicitly requested axes cannot be aligned, the tool raises an error before opening the file.
+- Solving returns `MODEL_BUSY` while an operation is executing or queued. Wait for the current operation to finish, confirm the active model, then submit again. Background failures can be inspected via `last_solve.job_id`.
+- Consecutive saves with `version=true` within the same server: same-second name collisions automatically get `-2`, `-3`. Multiple servers should use different output paths.
+
+For example, first confirm the dataset containing the frequency-sweep solution, then export the complex reflection coefficient using its actual label.
+
+```python
+comsol_export(expression="tl.S11", dataset="dset4", axis_expression="freq", file="out/S11.csv")
+```
+
+Offline regression tests can be run with `python -B -m unittest discover -s tests -p "test_*.py"`. Real-solve verification uses `python tests/smoke_test.py`.
 
 ## Requirements
 
