@@ -142,6 +142,8 @@ STATE: dict[str, Any] = {
     "connection_state": "disconnected",
     "host": None,
     "port": None,
+    "backend_reachable": None,
+    "backend_checked": None,
     "version": None,
     "models": [],
     "current": None,
@@ -241,6 +243,43 @@ class WorkerDead(RuntimeError):
         super().__init__(f"COMSOL Worker 已停止{('：' + detail) if detail else ''}；{self.hint}")
 
 
+class BackendLost(RuntimeError):
+    """COMSOL server 进程已退出（端口不再监听），本进程无法重建连接。"""
+
+    code = "BACKEND_LOST"
+
+    def __init__(self, port: int | None = None, detail: str = "") -> None:
+        self.port = port
+        self.hint = (
+            "COMSOL 后端进程可能已崩溃（最常见原因是内存不足）或被外部关闭；"
+            "模型文件在磁盘上不受影响。本 MCP 进程无法重建 JVM：请重启 comsol MCP 服务，"
+            "再 comsol_start。扫描点很多时用 comsol_model(action='clear_data') 释放求解数据，"
+            "或给 comsol_start 限定 cores（如 2~4）。"
+        )
+        where = f"（端口 {port}）" if port else ""
+        why = f"：{detail}" if detail else ""
+        super().__init__(f"COMSOL 后端已失去响应{where}{why}；{self.hint}")
+
+
+class NoSolutionData(RuntimeError):
+    """数据集存在，但解没有被计算（或求解数据已被清除）。"""
+
+    code = "NO_SOLUTION_DATA"
+
+    def __init__(self, dataset: str = "", expression: str = "") -> None:
+        self.dataset = dataset or None
+        self.expression = expression or None
+        self.hint = (
+            "该数据集没有可用的求解数据：可能尚未求解，或文件被保存/清理时清除了数据。"
+            "先用 comsol_solve 重算对应研究；用 comsol_datasets 查看哪些数据集有数据。"
+        )
+        which = dataset or "(默认)"
+        expr = f"，表达式 {expression}" if expression else ""
+        super().__init__(
+            f"数据集 {which} 尚未计算或求解数据已被清除{expr}；{self.hint}"
+        )
+
+
 class Worker:
     """单线程执行所有 COMSOL 调用，并提供可观测的任务状态。"""
 
@@ -252,10 +291,27 @@ class Worker:
         self._current: dict[str, Any] | None = None
         self._recent: list[dict[str, Any]] = []
         self._fatal: str | None = None
+        self._lost = threading.Event()
+        self._lost_port: int | None = None
+        self._lost_reason: str | None = None
         self._thread = threading.Thread(
             target=self._loop, name="comsol-worker", daemon=True
         )
         self._thread.start()
+
+    def mark_backend_lost(self, port: int | None = None, detail: str = "") -> None:
+        """后端进程已死：在途调用立即返回错误，后续调用不再排队。"""
+        if self._lost.is_set():
+            return
+        self._lost_port = port
+        self._lost_reason = detail
+        self._lost.set()
+
+    def backend_lost(self) -> bool:
+        return self._lost.is_set()
+
+    def lost_error(self) -> BackendLost:
+        return BackendLost(self._lost_port, self._lost_reason or "")
 
     def _new_task(self, operation: str) -> tuple[str, dict[str, Any]]:
         with self._lock:
@@ -326,6 +382,8 @@ class Worker:
 
     def _enqueue(self, fn, operation, box, done, solve_id):
         _touch()
+        if self._lost.is_set():
+            raise self.lost_error()
         if self._fatal or not self._thread.is_alive():
             raise WorkerDead(self._fatal or "线程已退出")
         task_id, task = self._new_task(operation or _op_name(fn))
@@ -365,6 +423,9 @@ class Worker:
 
         deadline = None if timeout is None else time.monotonic() + timeout
         while not done.is_set():
+            if self._lost.is_set():
+                # 后端进程已死：不要等 JNI 调用自己返回（它可能永远不返回）
+                raise self.lost_error()
             if not self._thread.is_alive():
                 raise WorkerDead(self._fatal or "线程已退出")
             wait = 0.5
@@ -459,7 +520,7 @@ def _error_payload(exc: BaseException) -> dict[str, Any]:
     code = getattr(exc, "code", None)
     if code is not None:
         data["error_code"] = code
-    for attr in ("task_id", "operation", "hint", "retry_after_s", "pending", "job"):
+    for attr in ("task_id", "operation", "hint", "retry_after_s", "pending", "job", "dataset", "expression"):
         value = getattr(exc, attr, None)
         if value is not None:
             data[attr] = value
@@ -642,6 +703,35 @@ def _has_file(model) -> bool:
         return False
 
 
+def _solution_states(j) -> dict[str, bool | None]:
+    """solver tag -> 是否保存有求解数据（clearSolutionData 后 isEmpty 为 True）。"""
+    states: dict[str, bool | None] = {}
+    for tag in _tags(j.sol()):
+        empty = _safe(lambda tag=tag: j.sol(tag).isEmpty())
+        states[tag] = None if empty is None else not bool(empty)
+    return states
+
+
+def _dataset_summary(j) -> list[dict[str, Any]]:
+    """数据集清单：tag / label / 对应 solver / has_data。比 model.datasets() 的标签列表更有用。"""
+    states = _solution_states(j)
+    datasets: list[dict[str, Any]] = []
+    for tag in _tags(j.result().dataset()):
+        node = j.result().dataset(tag)
+        solution = _safe(lambda node=node: str(node.getString("solution")))
+        if solution in ("", "None", "none", "null"):
+            solution = None
+        datasets.append(
+            {
+                "tag": tag,
+                "label": _label(node),
+                "solution": solution,
+                "has_data": states.get(solution) if solution else None,
+            }
+        )
+    return datasets
+
+
 # --------------------------------------------------------------------------
 # 连接管理
 # --------------------------------------------------------------------------
@@ -649,6 +739,8 @@ def _has_file(model) -> bool:
 
 def _connect_or_start(port: int, cores: int | None, version: str | None):
     global CLIENT
+    if WORKER.backend_lost():
+        raise WORKER.lost_error()
     if CLIENT is not None:
         if _snapshot().get("connection_state") != "connected":
             # 缓存说连接未验证，先 ping 一次；同进程不能重建 Client，失败只能重启 MCP
@@ -690,6 +782,72 @@ def _connect_or_start(port: int, cores: int | None, version: str | None):
     return CLIENT
 
 
+# --------------------------------------------------------------------------
+# 后端存活探测：COMSOL server 崩溃（常见于内存不足）后快速失败
+# --------------------------------------------------------------------------
+
+BACKEND_CHECK_INTERVAL = float(os.environ.get("COMSOL_MCP_BACKEND_CHECK", "2"))
+BACKEND_CHECK_FAILS = 2
+
+
+def _mark_backend_lost(port: int | None = None, detail: str = "") -> None:
+    reason = detail or (f"端口 {port} 不再监听" if port else "COMSOL 后端无响应")
+    state = _snapshot()
+    if state.get("connection_state") != "backend_lost":
+        log.warning("COMSOL backend lost: %s", reason)
+    running = bool(state.get("busy") or state.get("job"))
+    _set(
+        connected=False,
+        connection_state="backend_lost",
+        backend_reachable=False,
+        backend_checked=time.time(),
+        disconnected_reason=reason,
+        models=[],
+        current=None,
+        busy=False,
+        job=None,
+        job_status="failed" if running else state.get("job_status"),
+        last_error=reason,
+    )
+    WORKER.mark_backend_lost(port, reason)
+
+
+def _backend_watch() -> None:
+    """定时探测 server 端口。连续失败才判定退出，避免偶发丢包误伤在途求解。"""
+    if BACKEND_CHECK_INTERVAL <= 0:
+        return
+    interval = max(0.5, BACKEND_CHECK_INTERVAL)
+    misses = 0
+    while True:
+        time.sleep(interval)
+        state = _snapshot()
+        if (
+            CLIENT is None
+            or not state.get("connected")
+            or state.get("connection_state") != "connected"
+        ):
+            misses = 0
+            continue
+        port = state.get("port")
+        if not port:
+            continue
+        if _port_open(int(port)):
+            misses = 0
+            _set(backend_reachable=True, backend_checked=time.time())
+            continue
+        misses += 1
+        _set(backend_checked=time.time())
+        if misses >= BACKEND_CHECK_FAILS:
+            _mark_backend_lost(
+                int(port),
+                f"端口 {port} 连续 {misses} 次探测无响应（COMSOL server 可能已崩溃或内存不足）",
+            )
+            misses = 0
+
+
+threading.Thread(target=_backend_watch, name="backend-watch", daemon=True).start()
+
+
 @mcp.tool(
     description=(
         "查看 COMSOL 连接状态：是否已连接、端口、COMSOL 版本、已加载模型、"
@@ -700,7 +858,12 @@ def comsol_status() -> str:
     data = _status_dict()
     data["mcp_version"] = __version__
     data["worker"] = WORKER.status()
-    if not data.get("connected"):
+    if data.get("connection_state") == "backend_lost":
+        data["hint"] = (
+            "COMSOL 后端进程已退出（端口不再监听，常见于内存不足崩溃或被外部关闭）。"
+            "模型文件在磁盘上不受影响。本进程无法重建连接：重启 comsol MCP 服务后再 comsol_start。"
+        )
+    elif not data.get("connected"):
         reason = data.get("disconnected_reason")
         data["hint"] = (
             "COMSOL 连接不可用"
@@ -726,7 +889,9 @@ def comsol_status() -> str:
     description=(
         "连接或启动 COMSOL 后端。默认端口 2036：如果该端口已有 server 就连接它"
         "（例如 Desktop 已连上的 server），否则启动一个新的 server。"
-        "cores 为 0 表示使用全部核心。首次启动约 10-20 秒。"
+        "cores 为 0 表示使用全部核心；内存较紧或扫描点很多时建议 cores=2~4，并在导出后用 "
+        "comsol_model(action='clear_data') 释放求解数据（否则 COMSOL server 可能内存不足崩溃，"
+        "工具会返回 BACKEND_LOST）。首次启动约 10-20 秒。"
     )
 )
 def comsol_start(port: int = DEFAULT_PORT, cores: int = 0, version: str = "") -> str:
@@ -1189,6 +1354,25 @@ def comsol_inspect() -> str:
 
     try:
         return _json(WORKER.call(job, timeout=120))
+    except Exception as exc:
+        return _json(_error_payload(exc))
+
+
+@mcp.tool(
+    description=(
+        "列出模型的数据集与求解数据状态：tag（dsetN）、label（所属研究/解）、solution、"
+        "has_data。comsol_eval/comsol_export/comsol_plot 的 dataset 参数可传 tag 或 label。"
+        "has_data=false 表示该数据集尚未求解或求解数据已被清除（打开交付的 .mph 常见），"
+        "需先 comsol_solve 重算对应研究。"
+    )
+)
+def comsol_datasets() -> str:
+    def job():
+        model = _need_model()
+        return {"datasets": _dataset_summary(model.java)}
+
+    try:
+        return _json(WORKER.call(job, timeout=60, operation="datasets"))
     except Exception as exc:
         return _json(_error_payload(exc))
 
@@ -2251,8 +2435,10 @@ HELP_TOPICS: dict[str, str] = {
     "transmission_line": (
         "1D：comsol_geometry dimension=1，Interval 用 properties={'specify':'coord','coord':['0','d1','d1+d2']} "
         "一次生成两段域；comsol_physics add_interface physics_type=TransmissionLine。"
-        "两个 TransmissionLineEquation 分别选 domain 1/2，属性 L/C；LumpedPort 选 point 1，"
-        "PortName/PortExcitation=on/Zref；TerminatingImpedance 选 point 3，ZL=ZL。"
+        "两个 TransmissionLineEquation 分别选 domain 1/2，属性 L/C；集总端口 1 选 point 1，"
+        "PortName=1/PortExcitation=on/Zref=Z1；集总端口 2 选 point 3，PortName=2/PortExcitation=off/Zref=ZL。"
+        "S21 需要端口扫描：PortSweepSettings.useSweep=true，PortName=1 2 做 Parametric，"
+        "扫频解在最后一个 dataset（如 dset4）里才有 tl.S11dB/tl.S21dB；S11/S21-vs-freq 用 Global 图，不是 LineGraph。"
         "Frequency study 用 properties={'plist':'f0'}（不是 freq）。1D 网格必须加 Edge 特征（selection=[1,2], entity_dim=1），"
         "否则单元数为 0。1D 线图用 comsol_plot(expression='abs(V)', dataset='dset2')，x 轴自动用 x。"
         "S11 变量是 tl.S11 / tl.S11dB（裸 S11 未定义）；画 S11-vs-d2 时 Global 图设 xdata='expr'、xdataexpr='d2'。"
@@ -2268,13 +2454,25 @@ HELP_TOPICS: dict[str, str] = {
         "参数扫描用 comsol_sweep：parameters=['V0']，values=['1 2 3']，单位从参数定义自动推断。"
         "多个参数时 values 长度必须与 parameters 一致；全因子组合会自动展开。"
     ),
+    "datasets": (
+        "求解后用 comsol_datasets（或 comsol_solve 返回的 datasets）看数据集：tag=dsetN、label=研究/解、"
+        "has_data=是否保存有求解数据。comsol_eval/comsol_export/comsol_plot 的 dataset 可传 tag 或 label；"
+        "参数化/扫频结果在“参数化解”数据集里（含所有参数点），单参数扫描导出时 axis_expression 填参数名"
+        "（如 la、freq），轴值是 SI 单位。"
+        "打开别人的 .mph 后 has_data=false 表示求解数据已被清除：先 comsol_solve 重算。"
+        "求解会保留每个扫描点的数据，解/扫描点很多时内存会涨：导出完用 "
+        "comsol_model(action='clear_data', scope='solutions') 释放（保留设置、研究、图组、数据集节点，"
+        "重算即可恢复）。COMSOL server 崩溃（常见于内存不足）后所有工具返回 BACKEND_LOST，"
+        "重启 MCP 服务再 comsol_start；内存 16GB 以下建议 comsol_start(cores=2~4) 并少留解。"
+    ),
 }
 
 
 @mcp.tool(
     description=(
         "COMSOL 建模速查，不访问 COMSOL。topic 可选 geometry/heat/solid/flow/"
-        "electrostatics/selection/mesh/transmission_line/study/sweep。写模型前先查，能少踩属性名和单位的坑。"
+        "electrostatics/selection/mesh/transmission_line/study/sweep/datasets。写模型前先查，能少踩属性名和单位的坑；"
+        "datasets 讲求解后数据集、清除数据与内存/后端崩溃处理。"
     )
 )
 def comsol_help(topic: str = "geometry") -> str:
@@ -2585,15 +2783,21 @@ def comsol_sweep(
 @mcp.tool(
     description=(
         "模型管理。action=list 列出当前后端所有模型；remove 把模型从内存卸载（不删文件）；"
-        "rename 改模型显示名。切换当前模型用 comsol_use。"
+        "rename 改模型显示名；clear_data 清除计算数据而保留设置（scope: solutions=求解数据、"
+        "plots=存储的绘图数据、mesh=网格、all=三者；同名参数 name 省略时作用于当前模型）。"
+        "clear_data 用于释放内存（扫描点/解很多时 COMSOL server 可能因内存不足崩溃），"
+        "清除后求值会返回 NO_SOLUTION_DATA，重新 comsol_solve 即可恢复；不会删除研究、图组、数据集节点。"
+        "切换当前模型用 comsol_use。"
     )
 )
 def comsol_model(
     action: str = "list",
     name: str = "",
     new_name: str = "",
+    scope: str = "solutions",
 ) -> str:
     def job():
+        global MODEL
         client = _need_client()
         action_lower = action.lower()
 
@@ -2609,6 +2813,19 @@ def comsol_model(
                 ]
             }
 
+        if action_lower in ("clear_data", "clear"):
+            target = MODEL
+            if name:
+                for m in client.models():
+                    if name in (m.name(), str(m.java.tag())):
+                        target = m
+                        break
+                else:
+                    raise ValueError(f"找不到模型 {name}。")
+            if target is None:
+                raise ValueError("没有当前模型：请先 comsol_open，或用 name 指定模型。")
+            return _clear_model_data(target, scope)
+
         target = None
         for m in client.models():
             if name in (m.name(), str(m.java.tag())):
@@ -2618,7 +2835,6 @@ def comsol_model(
             raise ValueError(f"找不到模型 {name}。")
 
         if action_lower == "remove":
-            global MODEL
             target_tag = str(target.java.tag())
             current_tag = None
             if MODEL is not None:
@@ -2645,12 +2861,58 @@ def comsol_model(
             _refresh_state()
             return {"renamed": new_name}
 
-        raise ValueError(f"未知 action：{action}，可用：list/remove/rename")
+        raise ValueError(f"未知 action：{action}，可用：list/remove/rename/clear_data")
 
     try:
         return _json(WORKER.call(job, timeout=120))
     except Exception as exc:
         return _json(_error_payload(exc))
+
+
+def _clear_model_data(target, scope: str = "solutions") -> dict[str, Any]:
+    """清除计算数据、保留模型设置。必须在 worker 线程里调用。"""
+    scope_lower = (scope or "solutions").lower()
+    if scope_lower not in ("solutions", "plots", "mesh", "all"):
+        raise ValueError(f"未知 scope：{scope}，可用：solutions/plots/mesh/all")
+    j = target.java
+    info: dict[str, Any] = {"action": "clear_data", "model": target.name(), "scope": scope_lower}
+    errors: list[str] = []
+    if scope_lower in ("solutions", "all"):
+        tags = _tags(j.sol())
+        cleared = 0
+        for tag in tags:
+            try:
+                j.sol(tag).clearSolutionData()
+                cleared += 1
+            except Exception as exc:
+                errors.append(f"sol {tag}: {exc}")
+        info["solutions_cleared"] = cleared
+    if scope_lower in ("plots", "all"):
+        try:
+            j.result().clearStoredPlotData()
+            info["plots_cleared"] = True
+        except Exception as exc:
+            info["plots_cleared"] = False
+            errors.append(f"plots: {exc}")
+    if scope_lower in ("mesh", "all"):
+        cleared = 0
+        for ctag in _tags(j.modelNode()):
+            comp = j.modelNode(ctag)
+            for mtag in _tags(comp.mesh()):
+                try:
+                    comp.mesh(mtag).clearMesh()
+                    cleared += 1
+                except Exception as exc:
+                    errors.append(f"mesh {ctag}/{mtag}: {exc}")
+        info["meshes_cleared"] = cleared
+    if errors:
+        info["errors"] = errors[:5]
+    try:
+        info["datasets"] = _dataset_summary(j)
+    except Exception:
+        info["datasets"] = []
+    info["hint"] = "计算数据已清除，模型设置保留；继续求值前需重新 comsol_solve。"
+    return info
 
 
 # --------------------------------------------------------------------------
@@ -3080,9 +3342,10 @@ def comsol_study(
 
 @mcp.tool(
     description=(
-        "运行研究（求解）。study 为空时用第一个研究。background=true 时立即返回 job_id，"
-        "求解在后台进行，之后用 comsol_status 查看 job_status/耗时/结果；"
-        "只有 status 可以在求解期间调用，其他修改类工具会快速返回 MODEL_BUSY。"
+        "运行研究（求解）。study 为空时用第一个研究。返回 study/elapsed_s/solutions_count/datasets"
+        "（每个数据集的 tag、label、has_data，直接用作 comsol_eval/comsol_export 的 dataset）。"
+        "background=true 时立即返回 job_id，求解在后台进行，之后用 comsol_status 查看 "
+        "job_status/耗时/结果；只有 status 可以在求解期间调用，其他修改类工具会快速返回 MODEL_BUSY。"
     )
 )
 def comsol_solve(study: str = "", background: bool = False) -> str:
@@ -3108,7 +3371,12 @@ def comsol_solve(study: str = "", background: bool = False) -> str:
                 "job_id": job_id,
                 "study": tag,
                 "elapsed_s": round(time.monotonic() - started, 2),
-                "solutions": _safe(model.solutions),
+                "solutions_count": len(_tags(model.java.sol())),
+                "datasets": _dataset_summary(model.java),
+                "hint": (
+                    "结果在 datasets 里：用 tag（如 dset3）或 label 作为 comsol_eval / "
+                    "comsol_export / comsol_plot 的 dataset；has_data=false 的数据集需要重算。"
+                ),
             }
         except BaseException as exc:
             _finish_job(job_id, False, error=str(exc))
@@ -3139,10 +3407,25 @@ def comsol_solve(study: str = "", background: bool = False) -> str:
 # --------------------------------------------------------------------------
 
 
+def _evaluate(model, expression: str, dataset_label: str = "", **options):
+    """model.evaluate 的包装：把 COMSOL 的 'has not been computed' 变成可操作的错误。
+
+    options 里的 dataset 是 MPh 节点，所以这里的标签参数叫 dataset_label，避免重名。
+    """
+    try:
+        return model.evaluate(expression, **options)
+    except Exception as exc:
+        if "has not been computed" in str(exc).lower():
+            raise NoSolutionData(dataset_label, expression) from exc
+        raise
+
+
 @mcp.tool(
     description=(
         "对表达式求值并给出统计量（min/max/mean/size）。expression 例如 'T'、"
-        "'es.normE'、'solid.mises'；unit 可选，如 'degC'。dataset 支持标签或名称，留空用默认。复数按模统计，标量保留实部和虚部。"
+        "'es.normE'、'solid.mises'；unit 可选，如 'degC'。dataset 支持标签或名称（dset3 等，"
+        "见 comsol_datasets 或 comsol_solve 的 datasets），留空用默认。数据集未计算或数据被清除时"
+        "返回 NO_SOLUTION_DATA。复数按模统计，标量保留实部和虚部。"
     )
 )
 def comsol_eval(expression: str, unit: str = "", dataset: str = "") -> str:
@@ -3151,7 +3434,7 @@ def comsol_eval(expression: str, unit: str = "", dataset: str = "") -> str:
         if not (_safe(model.solutions) or []):
             raise RuntimeError("模型还没有求解结果，先运行 comsol_solve。")
         options = evaluate_options(model, dataset, unit)
-        data = model.evaluate(expression, **options)
+        data = _evaluate(model, expression, dataset, **options)
         return {
             "expression": expression,
             "unit": unit or None,
@@ -3499,8 +3782,9 @@ def _slug(text: str) -> str:
 
 @mcp.tool(
     description=(
-        "导出 CSV。dataset 可填标签或名称。复数拆为实部和虚部。"
-        "axis_expression 留空时尝试空间坐标，扫频可填 freq，轴形状必须匹配。"
+        "导出 CSV。dataset 可填标签或名称（dset3 等，见 comsol_datasets / comsol_solve 的 datasets）。"
+        "复数拆为实部和虚部。axis_expression 留空时尝试空间坐标；扫频填 freq、单参数扫描填参数名"
+        "（如 la），轴值用 SI 单位，形状必须匹配。数据集未计算/数据被清除时返回 NO_SOLUTION_DATA。"
     )
 )
 def comsol_export(
@@ -3509,7 +3793,7 @@ def comsol_export(
     def job():
         model = _need_model()
         options = evaluate_options(model, dataset, unit)
-        data = np.asarray(model.evaluate(expression, **options))
+        data = np.asarray(_evaluate(model, expression, dataset, **options))
         if not data.size:
             raise ValueError("表达式求值为空，未导出。")
         options.pop("unit", None)
@@ -3517,10 +3801,14 @@ def comsol_export(
         skipped = []
         for axis in ([axis_expression] if axis_expression else ["x", "y", "z"]):
             try:
-                values = np.real_if_close(np.asarray(model.evaluate(axis, **options)))
+                values = np.real_if_close(
+                    np.asarray(_evaluate(model, axis, dataset, **options))
+                )
                 if values.shape != data.shape or np.iscomplexobj(values):
                     raise ValueError(f"轴 {axis} 必须是与结果形状 {data.shape} 一致的实数数组。")
                 coords[axis] = values.ravel()
+            except NoSolutionData:
+                raise
             except Exception:
                 if axis_expression:
                     raise

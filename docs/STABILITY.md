@@ -143,10 +143,36 @@ Java 调用**永久阻塞**时线程仍然 alive，只能从 `worker.current.ela
 | `MODEL_AMBIGUOUS` | 会话里有多个同名模型 | 不静默选第一个，提示 `comsol_use` |
 | `CLIENT_DISCONNECTED` | 缓存断线且 ping 失败 | 明确要求重启 MCP；同进程不能重建 Client |
 | `WORKER_FATAL` | Worker 线程退出 | 后续调用立即失败；重启 MCP |
+| `BACKEND_LOST` | 后台探测连续 2 次连不上 COMSOL server 端口（崩溃/被杀） | 状态 `connection_state="backend_lost"`；在途调用最多再等 0.5 秒即报错，后续调用不再排队；重启 MCP 再 `comsol_start` |
+| `NO_SOLUTION_DATA` | 数据集没有求解数据（未求解或数据被清除） | `comsol_eval` / `comsol_export` 返回 `error_code` 与 `hint`（含 `dataset`）；先 `comsol_solve` 或 `comsol_datasets` 查看 |
 | `stopped` | 手动 `comsol_stop` | 本进程不能再连；重启 MCP |
 | `connected=false` | `CLIENT.models()` 抛异常 | 保留旧缓存并记录 `disconnected_reason`；可能是临时异常，`comsol_start` 会先 ping 再决定 |
 
 `_refresh_state` 的 `connected=false` 是**保守标记**，不等于已经确认 Client 死亡。`comsol_status` 会同时给出 `disconnected_reason`。
+
+### 后端进程崩溃（`BACKEND_LOST`）
+
+COMSOL server 是独立进程；一次 24 分钟、含 85 个解的扫描会话中，它曾因 native 内存不足（`-Xmx2g`，主机 15 GB）崩溃并留下 `hs_err_pid*.log`。此前 MCP 会在 JNI 调用里一直等待，客户端只能等到请求超时。
+
+现在的行为：
+
+```text
+backend-watch 线程（默认每 2 s，COMSOL_MCP_BACKEND_CHECK 可调）
+  └─ _port_open(port) 连续 2 次失败
+       ├─ STATE.connection_state = "backend_lost"，connected=false，backend_reachable=false
+       ├─ WORKER.mark_backend_lost(port, reason)
+       │     ├─ 正在等待的 call() 在 ≤0.5 s 内抛 BackendLost
+       │     └─ 之后任何 call()/submit() 立即抛 BackendLost（不排队）
+       └─ comsol_status 仍可用（不碰 Worker），hint 提示重启 MCP
+```
+
+- 只探测端口，不发 Java 调用，不会干扰正在求解的 server。
+- 判定后 WORKER 被永久标记为失联（同进程 JVM 无法重建），需要重启 MCP 服务；单个在途任务可能仍卡在 JVM 里，但其结果不会再被使用。
+- 模型改动只存在于内存时随崩溃丢失；已保存的 `.mph` 不受影响。
+
+### 释放内存（`clear_data`）
+
+`comsol_model(action="clear_data", scope="solutions")` 对每个 solver 调 `clearSolutionData()`；`scope=plots` 调 `result().clearStoredPlotData()`；`mesh` 调各 `mesh().clearMesh()`；`all` 依次执行。返回 `solutions_cleared` 等计数和 `datasets`（`has_data` 全部为 false）。研究、图组、数据集节点、参数全部保留，重新 `comsol_solve` 即可恢复。
 
 ## 6. 空闲退出
 
@@ -201,4 +227,6 @@ $env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
 | 原文件疑似损坏 | `backup` 路径 | 用备份恢复；不要继续覆盖 |
 | `MODEL_STALE` | `comsol_status.models` | `comsol_open` 重新打开 |
 | `WORKER_FATAL` / `CLIENT_DISCONNECTED` | `worker.fatal` / `disconnected_reason` | 重启 comsol MCP 服务 |
+| `BACKEND_LOST` | `connection_state=backend_lost`、`backend_reachable=false` | 重启 comsol MCP 服务再 `comsol_start`；查 `hs_err_pid*.log`、减小 `cores`、用 `clear_data` 释放内存 |
+| `NO_SOLUTION_DATA` | `comsol_datasets` 的 `has_data` | `comsol_solve` 重算；交付模型的数据集节点可能只是空壳 |
 | 进程突然消失 | `logs/comsol-mcp.log` | 检查是否被空闲退出或崩溃 |

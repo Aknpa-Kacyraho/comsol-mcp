@@ -23,6 +23,20 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **长时间求解** —— 后台求解并通过状态轮询获取进度，而不是阻塞工具调用。
 - **安全保存** —— 覆盖模型前先创建带时间戳的 `.bak-*` 备份。
 
+## 0.6.0 使用说明
+
+重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.6.0`。这一版来自一次 1D 传输线匹配作业的完整使用：
+
+- **求解结果更紧凑**：`comsol_solve` 不再回传几十上百条解名称，改为 `solutions_count` + `datasets`（`tag`、`label`、`solution`、`has_data`）。拿到 `tag` 直接传给 `comsol_eval` / `comsol_export` / `comsol_plot` 的 `dataset`。
+- **新工具 `comsol_datasets`**：随时列出数据集与是否保存有求解数据。打开交付/清理过的 `.mph` 后 `has_data=false` 表示数据已被清除，先 `comsol_solve` 重算。
+- **空数据错误可操作**：对没有解数据的数据集求值/导出返回 `NO_SOLUTION_DATA` 和 `hint`（含 dataset、expression），不再只有一句 COMSOL 原始报错。
+- **释放内存**：`comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` 清除计算数据、保留设置（研究、图组、数据集节点、参数都不动），清除后重算即可恢复。扫描点很多或机器内存较小时，导出后清一次，避免 COMSOL server 内存不足崩溃。
+- **后端崩溃快速失败**：后台线程每 2 秒探测 COMSOL server 端口，连续两次无响应即标记 `connection_state="backend_lost"`；在途调用最多再等一个 0.5 秒轮询周期就返回 `BACKEND_LOST`，后续调用立即失败并提示重启 MCP 服务，不再挂到客户端超时。`comsol_status` 新增 `backend_reachable` / `backend_checked`。
+- `comsol_help(topic="datasets")` 汇总数据集、清除数据与内存/崩溃处理；`comsol_start` 描述补充 `cores` 与内存建议。
+- 探测间隔可用 `COMSOL_MCP_BACKEND_CHECK` 调整（秒，`0` 关闭）。
+
+离线回归测试新增 `tests/test_backend.py`；真实 COMSOL 验证覆盖求解 → 数据集 → 求值 → 清除 → 重算 → 后端失联。
+
 ## 0.5.0 使用说明
 
 重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.5.0`。`version` 仍表示 COMSOL 版本。
@@ -153,30 +167,31 @@ python tests\validate_test.py
 
 | 工具 | 作用 |
 |---|---|
-| `comsol_status` | 连接状态、端口、已加载的模型、当前模型、后台任务状态 |
-| `comsol_start` | 连接到现有服务器或启动一个服务器（默认端口 2036） |
+| `comsol_status` | 连接状态、端口、后端可达性、已加载的模型、当前模型、后台任务状态 |
+| `comsol_start` | 连接到现有服务器或启动一个服务器（默认端口 2036）；`cores` 控制核数，内存紧张时用 2~4 |
 | `comsol_stop` | 断开连接，并可选关闭服务器 |
 | `comsol_open` | 打开 `.mph` 文件或创建新模型 |
 | `comsol_use` | 在加载了多个模型时切换活动模型 |
 | `comsol_save` | 保存或另存为；`version=true` 会写入 `<name>_<timestamp>.mph`；写入前复制一份带时间戳的备份，并在失败时报告 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED`，而不是丢失原文件 |
 | `comsol_inspect` | 结构化模型树：参数、几何、物理场、选择、材料、网格、研究、结果 |
+| `comsol_datasets` | 数据集清单：`tag`、`label`、`solution`、`has_data`（数据是否已被清除/尚未求解） |
 | `comsol_geometry` | 创建/更新/删除/构建几何特征：Block、Cylinder、Sphere、Rectangle、Circle、Import、布尔运算 |
 | `comsol_physics` | 创建物理场接口和特征，绑定选择，设置属性 |
 | `comsol_selection` | 命名 Box / Ball / Explicit 选择，之后可在边界条件中复用 |
 | `comsol_diagnose` | 求解前校验：几何、材料、特定物理场的边界检查、网格质量、研究/结果状态；返回 `sections`、`issues`、`warnings`、`recommendations`、`next_steps` |
-| `comsol_help` | 关于几何、传热、固体力学、流动、静电、选择、网格的离线速查表 |
+| `comsol_help` | 关于几何、传热、固体力学、流动、静电、选择、网格、传输线、数据集/内存的离线速查表 |
 | `comsol_material` | 来自内置预设（铜/铝/钢/硅/水/空气）的材料，或自定义属性 |
 | `comsol_properties` | 列出物理场/几何/材料/网格/研究节点可设置的属性名和当前值，以便写入 `properties` 前参考 |
 | `comsol_params` | 读取或设置全局参数（`200[A]`、`1.5[mm]` 等） |
 | `comsol_sweep` | 添加参数化扫描（参数名 + 取值列表，单位自动推断） |
 | `comsol_mesh` | 网格序列：特征树、全局尺寸级别、局部 `Size` 细化、FreeTri/FreeQuad/Map/Sweep、边界层、质量统计 |
 | `comsol_study` | 列出/创建研究和研究步骤（Stationary/Transient/Eigenfrequency/Frequency），设置步骤属性 |
-| `comsol_solve` | 在前台或后台运行研究；返回 `job_id` 并跟踪 running/completed/failed 状态 |
-| `comsol_eval` | 计算表达式，返回最小值/最大值/平均值 |
+| `comsol_solve` | 在前台或后台运行研究；返回 `job_id`、`solutions_count`、`datasets`（`tag`/`label`/`has_data`）并跟踪 running/completed/failed 状态 |
+| `comsol_eval` | 计算表达式，返回最小值/最大值/平均值；数据未计算/被清除返回 `NO_SOLUTION_DATA` |
 | `comsol_plot` | 渲染任意表达式的一维线图或二维/三维表面图并导出 PNG；`dataset` 用于选择参数化解 |
 | `comsol_report` | 生成 Markdown 报告（参数、几何、材料、网格、校验、结果统计）以及一张 PNG |
-| `comsol_export` | 将场值（含 x/y/z 坐标）导出为 CSV |
-| `comsol_model` | 列出、从内存中移除或重命名已加载的模型 |
+| `comsol_export` | 将场值（含坐标或扫描轴）导出为 CSV；`dataset` 可传数据集 tag 或 label |
+| `comsol_model` | 列出、从内存中移除或重命名已加载的模型；`action="clear_data"` 清除计算数据（`scope=solutions/plots/mesh/all`）而保留设置 |
 | `comsol_python` | 针对 COMSOL Java API 执行 Python |
 | `comsol_desktop` | 启动 COMSOL Desktop 并将其连接到正在运行的服务器 |
 | `comsol_screenshot` | 截取 COMSOL 窗口，让助手可以看到当前 UI |
@@ -188,8 +203,10 @@ python tests\validate_test.py
 - 求解运行期间，只有 `comsol_status` 可用。其他工具会快速失败并返回 `MODEL_BUSY`，而不是在队列中挂起。
 - `comsol_save` 在写入前会复制一份带时间戳的备份。失败时返回 `save_succeeded`、`backup_created` 和 `original_integrity_verified`；文件存在性检查返回 `true` 并不能证明旧内容完好，因此请保留备份。
 - `comsol_stop` 会释放客户端，但 JVM 无法在同一进程中重新创建。需要重启 MCP 服务器才能重新连接。
+- 后台线程定期探测 COMSOL server 端口。后端崩溃（常见于内存不足）或被杀后，状态变为 `backend_lost`，在途调用返回 `BACKEND_LOST`，后续调用立即失败并提示重启 MCP 服务；模型文件不受影响。
+- `comsol_model(action="clear_data")` 可清除求解/绘图/网格数据来释放内存，设置、研究、图组、数据集节点保留，重算即可恢复。
 - 空闲看门狗仅在 `busy=false` **且**工作队列为空时才退出，因此长时间的前台求解绝不会被终止。
-- `comsol_status` 还会报告工作线程存活状态、当前任务和最近的任务结果。
+- `comsol_status` 还会报告工作线程存活状态、当前任务、最近的任务结果和后端端口可达性。
 
 详情与故障排查：[docs/STABILITY.md](docs/STABILITY.md)。
 
@@ -238,7 +255,7 @@ python examples\plate_with_holes.py
 
 ## 逃生通道
 
-27 个工具未覆盖的任何操作都可以通过 `comsol_python` 完成，它暴露了 `model`、`java`、`client`、`mph`、`np`：
+28 个工具未覆盖的任何操作都可以通过 `comsol_python` 完成，它暴露了 `model`、`java`、`client`、`mph`、`np`：
 
 ```python
 ht = java.modelNode('comp1').physics('ht')
@@ -267,6 +284,7 @@ flux.set('q0', '1e4[W/m^2]')
 | `COMSOL_MCP_MAX_PENDING` | `32` | 工作线程排队任务的最大数量；超出的调用会快速失败并返回 `WORKER_OVERLOADED`。 |
 | `COMSOL_MCP_LOG_MAX_BYTES` | `5242880` | `logs/comsol-mcp.log` 达到此大小时进行轮转。 |
 | `COMSOL_MCP_LOG_BACKUPS` | `3` | 保留的轮转日志文件数量。 |
+| `COMSOL_MCP_BACKEND_CHECK` | `2` | 后端端口探测间隔（秒）；`0` 关闭。连续两次探测失败判定后端失联。 |
 
 ## 局限性
 
