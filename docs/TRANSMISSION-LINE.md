@@ -96,7 +96,7 @@ Frequency 步频率属性是 `plist`，不是 `freq`：
 ```text
 comsol_study(action="create", study="std1", study_type="Frequency",
   properties={"plist": "f0"})
-comsol_study(action="sweep_add", parameters=["d2"], values=["0.02 0.022222 0.025 0.033333"])
+comsol_sweep(action="add", parameters=["d2"], values=["0.02 0.022222 0.025 0.033333"])
 comsol_solve()
 ```
 
@@ -137,10 +137,10 @@ java.param().set("PortName", "1")  # 值由 Parametric 覆盖
 
 ### 1D 场量线图
 
-`comsol_results(action="plot")` 支持 1D 线图（`PlotGroup1D` + `LineGraph`，x 轴用 `x`）：
+`comsol_plot` 支持 1D 线图（`PlotGroup1D` + `LineGraph`，x 轴用 `x`）：
 
 ```text
-comsol_results(action="plot", expression="abs(V)", dataset="dset2")
+comsol_plot(expression="abs(V)", dataset="dset2")
 ```
 
 它用于场量；S11/S21 是全局量，要用上面的 `Global` 图。

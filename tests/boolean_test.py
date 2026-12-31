@@ -34,8 +34,8 @@ def check(label, condition, detail=""):
 
 def main():
     t0 = time.time()
-    call("comsol_session", action="start", port=0, cores=2)
-    call("comsol_model", action="new", name="bool_test")
+    call("comsol_start", port=0, cores=2)
+    call("comsol_open", new=True, name="bool_test")
     call("comsol_params", values={"L": "0.1[m]", "R": "0.02[m]"})
 
     call("comsol_geometry", action="create", feature_type="Block", tag="blk1", dimension=3,
@@ -80,6 +80,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_session(action="stop", stop_server=True)
+            s.comsol_stop(stop_server=True)
         except Exception:
             pass

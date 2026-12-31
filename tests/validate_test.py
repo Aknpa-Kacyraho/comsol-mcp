@@ -42,8 +42,8 @@ def check(label, condition, detail=""):
 def main():
     t0 = time.time()
     print(f"work dir: {HOME}")
-    call("comsol_session", action="start", port=0, cores=2)
-    call("comsol_model", action="new", name="validate")
+    call("comsol_start", port=0, cores=2)
+    call("comsol_open", new=True, name="validate")
 
     empty = call("comsol_diagnose")
     check("empty model invalid", empty.get("ok") is False)
@@ -65,7 +65,7 @@ def main():
     check("material properties readable", "thermalconductivity" in props, str(props))
 
     schema = call(
-        "comsol_help",
+        "comsol_properties",
         kind="geometry_feature",
         tag="r1",
     )
@@ -79,29 +79,29 @@ def main():
     check("missing heat driving detected", "heat_no_driving_condition" in boundary_codes, str(boundary_codes))
     check("next step boundaries", (before.get("next_steps") or [{}])[0].get("step") == "boundaries", str(before.get("next_steps")))
 
-    call("comsol_geometry", action="create_selection", tag="left", selection_type="Box", entity_dim=1,
+    call("comsol_selection", action="create", tag="left", selection_type="Box", entity_dim=1,
          box=[-0.001, 0.001, -0.01, 0.07])
-    call("comsol_geometry", action="create_selection", tag="right", selection_type="Box", entity_dim=1,
+    call("comsol_selection", action="create", tag="right", selection_type="Box", entity_dim=1,
          box=[0.099, 0.101, -0.01, 0.07])
     call("comsol_physics", action="add_feature", physics="ht", feature_type="TemperatureBoundary",
          tag="temp_hot", named_selection="left", properties={"T0": "373.15[K]"})
     call("comsol_physics", action="add_feature", physics="ht", feature_type="TemperatureBoundary",
          tag="temp_cold", named_selection="right", properties={"T0": "293.15[K]"})
 
-    feat_schema = call("comsol_help", kind="physics_feature", physics="ht", feature="temp_hot")
+    feat_schema = call("comsol_properties", kind="physics_feature", physics="ht", feature="temp_hot")
     feat_props = {item["name"]: item.get("value") for item in feat_schema.get("properties", [])}
     check("schema physics feature T0", feat_props.get("T0") == "373.15[K]", str(feat_props.get("T0")))
 
-    mat_schema = call("comsol_help", kind="material", tag="mat1")
+    mat_schema = call("comsol_properties", kind="material", tag="mat1")
     mat_names = {item["name"] for item in mat_schema.get("properties", [])}
     check("schema material properties", "thermalconductivity" in mat_names, str(sorted(mat_names)[:10]))
 
     call("comsol_mesh", action="build", level=5)
     call("comsol_study", action="create", study="std1", study_type="Stationary")
 
-    mesh_schema = call("comsol_help", kind="mesh_feature", tag="size")
+    mesh_schema = call("comsol_properties", kind="mesh_feature", tag="size")
     check("schema mesh feature", mesh_schema.get("count", 0) > 0, str(mesh_schema.get("error")))
-    study_schema = call("comsol_help", kind="study_step", tag="std1", feature="stat")
+    study_schema = call("comsol_properties", kind="study_step", tag="std1", feature="stat")
     check("schema study step", study_schema.get("count", 0) > 0, str(study_schema.get("error")))
 
     setup = call("comsol_diagnose")
@@ -126,11 +126,11 @@ def main():
     check("result T evaluated", bool(values.get("T", {}).get("finite")), str(values.get("T")))
     check("next step results", (after.get("next_steps") or [{}])[0].get("step") == "results", str(after.get("next_steps")))
 
-    versioned = call("comsol_model", action="save", path=str(HOME / "validate.mph"), version=True)
+    versioned = call("comsol_save", path=str(HOME / "validate.mph"), version=True)
     check("versioned save ok", versioned.get("versioned") is True and Path(versioned.get("saved", "")).exists(), str(versioned.get("saved")))
     check("versioned name has timestamp", "_" in Path(versioned.get("saved", "")).stem, str(versioned.get("saved")))
 
-    report = call("comsol_results", action="report", expressions=["T"], file=str(HOME / "report.md"))
+    report = call("comsol_report", expressions=["T"], file=str(HOME / "report.md"))
     report_path = Path(report.get("report", ""))
     check("report generated", report_path.exists(), str(report_path))
     check(
@@ -196,6 +196,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_session(action="stop", stop_server=True)
+            s.comsol_stop(stop_server=True)
         except Exception:
             pass

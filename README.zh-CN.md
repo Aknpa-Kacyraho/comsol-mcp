@@ -23,59 +23,44 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **长时间求解** —— 后台求解并通过状态轮询获取进度，而不是阻塞工具调用。
 - **安全保存** —— 覆盖模型前先创建带时间戳的 `.bak-*` 备份。
 
-## 0.7.0 使用说明
+## 0.8.0 使用说明
 
-重启 MCP 服务后调用 `comsol_session(action="status")`，确认 `mcp_version` 为 `0.7.0`。这一版按 TDQS（Tool Definition Quality Score）评估反馈重构了工具面：把 28 个工具合并为 15 个按资源划分的工具，每个工具都有标题、MCP 行为注解（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）和逐参数的 schema 说明。
+重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.0`。0.7.0 曾把 28 个工具合并为 15 个以贴合 TDQS 的“3–15 个工具”建议；0.8.0 改回**按实际使用划分**：高频、各有独立参数与语义的操作重新独立成工具（`comsol_status` / `comsol_start` / `comsol_stop`、`comsol_open` / `comsol_save`、`comsol_datasets`、`comsol_selection`、`comsol_sweep`、`comsol_eval` / `comsol_export` / `comsol_plot` / `comsol_report`、`comsol_properties`、`comsol_screenshot`），只保留天然同资源的合并（`comsol_model` 管 list/use/rename/remove/clear_data；`comsol_help` 只做离线速查）。0.7.0 真正有价值的改进全部保留：每个工具的标题与 MCP 行为注解（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）、逐参数 schema 描述（覆盖率 100%）、按“用途 / 何时用与不用 / 替代工具 / 副作用”重写的说明，以及 Explicit 命名选择的修复。
 
-### 15 个工具
+- 共 27 个工具（= 0.6.0 的 28 个去掉并入 `comsol_model(action="use")` 的 `comsol_use`）。
+- `tdqs lint` 仍为 0 findings、0 shadowing 候选；工具数不在 3–15 的评分甜区，但按真实使用更顺手。
 
-| 工具 | 覆盖 |
+### 从 0.7.0 迁移
+
+| 0.7.0 | 0.8.0 |
 |---|---|
-| `comsol_session` | 会话：`action="status"` / `"start"` / `"stop"` |
-| `comsol_model` | 模型文件与生命周期：`list` / `open` / `new` / `use` / `save` / `rename` / `remove` / `clear_data` |
-| `comsol_inspect` | 只读查看模型结构（`section="all"`）或数据集清单（`section="datasets"`） |
-| `comsol_geometry` | 几何特征与命名选择：`list/create/update/delete/run` + `list_selections/create_selection/remove_selection` |
-| `comsol_material` | 材料：`list/create/update/remove` |
-| `comsol_physics` | 物理场接口与特征：`list/add_interface/add_feature/update_feature/remove_feature/remove_interface` |
-| `comsol_mesh` | 网格：`list/build/size/add/update/remove/stats` |
-| `comsol_study` | 研究与参数扫描：`list/create/add_step/set/remove` + `sweep_add/sweep_list/sweep_remove` |
-| `comsol_params` | 全局参数读写 |
-| `comsol_solve` | 求解（前台 / 后台） |
-| `comsol_diagnose` | 求解前体检 |
-| `comsol_results` | 后处理：`action="eval"` / `"plot"` / `"export"` / `"report"` |
-| `comsol_help` | 参考手册：`topic=...` 离线速查；`kind=...` 查询当前模型节点的属性目录 |
-| `comsol_python` | Python / COMSOL Java API 逃生舱 |
-| `comsol_desktop` | Desktop 联动：`action="launch"` / `"screenshot"` |
-
-### 从 0.6.0 迁移
-
-| 0.6.0 | 0.7.0 |
-|---|---|
-| `comsol_status` / `comsol_start` / `comsol_stop` | `comsol_session(action="status" / "start" / "stop", ...)` |
-| `comsol_open(new=True, name=...)` / `comsol_open(path=...)` | `comsol_model(action="new"/"open", ...)` |
-| `comsol_use` / `comsol_save` | `comsol_model(action="use"/"save", ...)` |
-| `comsol_datasets` | `comsol_inspect(section="datasets")` |
-| `comsol_selection(action="create"/"list"/"remove")` | `comsol_geometry(action="create_selection"/"list_selections"/"remove_selection", ...)` |
-| `comsol_sweep(action="add"/"list"/"remove")` | `comsol_study(action="sweep_add"/"sweep_list"/"sweep_remove", ...)` |
-| `comsol_eval` / `comsol_plot` / `comsol_export` / `comsol_report` | `comsol_results(action="eval"/"plot"/"export"/"report", ...)` |
-| `comsol_properties(kind=...)` | `comsol_help(kind=..., ...)` |
-| `comsol_desktop(open_file=...)` / `comsol_screenshot(file=...)` | `comsol_desktop(action="launch"/"screenshot", ...)` |
+| `comsol_session(action="status" / "start" / "stop", ...)` | `comsol_status()` / `comsol_start(...)` / `comsol_stop(stop_server=...)` |
+| `comsol_model(action="open" / "new", ...)` | `comsol_open(path=...)` / `comsol_open(new=True, name=...)` |
+| `comsol_model(action="save", ...)` | `comsol_save(path=..., backup=..., version=...)` |
+| `comsol_model(action="list" / "use" / "rename" / "remove" / "clear_data", ...)` | 不变（`comsol_model`） |
+| `comsol_inspect(section="datasets")` | `comsol_datasets()` |
+| `comsol_geometry(action="create_selection" / "list_selections" / "remove_selection", ...)` | `comsol_selection(action="create" / "list" / "remove", ...)` |
+| `comsol_study(action="sweep_add" / "sweep_list" / "sweep_remove", ...)` | `comsol_sweep(action="add" / "list" / "remove", ...)` |
+| `comsol_results(action="eval" / "plot" / "export" / "report", ...)` | `comsol_eval(...)` / `comsol_plot(...)` / `comsol_export(...)` / `comsol_report(...)` |
+| `comsol_help(kind=..., ...)` | `comsol_properties(kind=..., ...)` |
+| `comsol_desktop(action="launch", open_file=...)` / `comsol_desktop(action="screenshot", file=...)` | `comsol_desktop(open_file=...)` / `comsol_screenshot(file=...)` |
+| `comsol_help(topic=...)` | 不变 |
 
 ### 行为要点
 
-- 数据集：`comsol_solve` 返回 `solutions_count` 与 `datasets`（`tag`、`label`、`solution`、`has_data`）；`comsol_results` 的 `dataset` 可传 tag（`dset3`）或 label。`has_data=false` 表示未求解或数据被清除，此时返回 `NO_SOLUTION_DATA`，先 `comsol_solve` 重算。
-- 内存：`comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` 清除计算数据、保留设置；扫描点很多时导出后清一次。COMSOL server 崩溃（常见于内存不足）后状态为 `backend_lost`，调用返回 `BACKEND_LOST`，重启 MCP 服务再 `comsol_session(action="start")`。探测间隔用 `COMSOL_MCP_BACKEND_CHECK` 调整（默认 2 秒，`0` 关闭）。
+- 数据集：`comsol_solve` 返回 `solutions_count` 与 `datasets`（`tag`、`label`、`solution`、`has_data`）；`comsol_eval` / `comsol_export` / `comsol_plot` 的 `dataset` 可传 tag（`dset3`）或 label，`comsol_datasets` 单独列出。`has_data=false` 表示未求解或数据被清除，此时返回 `NO_SOLUTION_DATA`，先 `comsol_solve` 重算。
+- 内存：`comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` 清除计算数据、保留设置；扫描点很多时导出后清一次。COMSOL server 崩溃（常见于内存不足）后状态为 `backend_lost`，调用返回 `BACKEND_LOST`，重启 MCP 服务再 `comsol_start`。探测间隔用 `COMSOL_MCP_BACKEND_CHECK` 调整（默认 2 秒，`0` 关闭）。
 - 求值/导出：复数按模统计（复数标量保留 `real`/`imag`），导出拆为 `real(...)`/`imag(...)` 两列；`axis_expression` 留空时只写与结果形状一致的空间坐标；扫频填 `freq`、单参数扫描填参数名（SI 单位）。
-- 后台求解：`background=true` 立即返回 `job_id`，用 `comsol_session(action="status")` 轮询；后台求解期间只有 `session(status)` 可调用，其他工具返回 `MODEL_BUSY`。
-- 保存：`comsol_model(action="save", version=True)` 生成 `<name>_<timestamp>.mph`（同秒追加 `-2`、`-3`）；`backup=True` 先把旧文件复制为 `.bak-时间戳`，备份失败则取消保存；失败码有 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` 等。
-- 显式命名选择：`comsol_geometry(action="create_selection", selection_type="Explicit", entity_dim=1, entities=[...])`（0.7.0 修复了 Explicit 选择在 COMSOL 6.4 上创建失败的问题）。
+- 后台求解：`background=true` 立即返回 `job_id`，用 `comsol_status` 轮询；后台求解期间只有 `comsol_status` 可调用，其他工具返回 `MODEL_BUSY`。
+- 保存：`comsol_save(version=True)` 生成 `<name>_<timestamp>.mph`（同秒追加 `-2`、`-3`）；`backup=True` 先把旧文件复制为 `.bak-时间戳`，备份失败则取消保存；失败码有 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` 等。
+- 显式命名选择：`comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])`（0.7.0 起修复了 Explicit 选择在 COMSOL 6.4 上创建失败的问题）。
 
 例如，求解后先确认数据集，再按实际 tag 导出复数反射系数：
 
 ```python
 comsol_solve(study="std1")
-comsol_inspect(section="datasets")
-comsol_results(action="export", expression="tl.S11", dataset="dset3", axis_expression="freq", file="out/S11.csv")
+comsol_datasets()
+comsol_export(expression="tl.S11", dataset="dset3", axis_expression="freq", file="out/S11.csv")
 ```
 
 离线回归测试可运行 `python -B -m unittest discover -s tests -p "test_*.py"`。真实求解验证使用 `python tests/smoke_test.py`。
@@ -190,37 +175,49 @@ python tests\validate_test.py
 
 ## 工具
 
-15 个工具按资源划分，互不重叠；每个工具的参数含义见其 schema 描述与 MCP `annotations`。
+27 个工具按实际使用划分：高频、语义独立的操作各自独立，天然同资源的操作合并在一个工具里；每个工具的标题、行为注解（MCP `annotations`）和逐参数 schema 说明见工具自身描述。
 
 | 工具 | 作用 |
 |---|---|
-| `comsol_session` | 后端会话：`status` 只读查看连接/后端可达性/模型列表/后台任务，`start` 连接或启动 server（`port`、`cores`、`version`），`stop` 断开并可关闭 server（`stop_server`） |
-| `comsol_model` | 模型文件与内存生命周期：`list` / `open` / `new` / `use` / `save`（备份、`version` 时间戳）/ `rename` / `remove` / `clear_data`（`scope=solutions/plots/mesh/all`） |
-| `comsol_inspect` | 只读查看当前模型：`section="all"` 完整结构（参数、组件/几何/物理场/材料/网格/结果、研究、解标签、数据集 `has_data`），`section="datasets"` 仅数据集清单 |
-| `comsol_geometry` | 几何特征树（Block/Cylinder/Sphere/Rectangle/Circle/Import/布尔：`list/create/update/delete/run`）与命名选择（Box/Ball/Explicit：`list_selections/create_selection/remove_selection`） |
+| `comsol_status` | 只读查看后端会话状态：连接、端口、后端可达性、COMSOL 版本、已加载/当前模型、后台求解进度、worker 任务；不启动任何东西，求解期间也可调用 |
+| `comsol_start` | 连接已有 server 或启动新的（默认端口 2036）；`cores` 控制核数，内存紧张时用 2–4 |
+| `comsol_stop` | 断开客户端，可选关闭 server（`stop_server`） |
+| `comsol_open` | 打开 `.mph`（`path`）或新建空模型（`new=True`，`name`） |
+| `comsol_save` | 保存/另存当前模型；`version=True` 加时间戳；`backup=True` 先复制 `.bak-*`；失败码 `SAVE_LOCKED` 等 |
+| `comsol_model` | 模型管理：`list` / `use` / `rename` / `remove`（从内存卸载）/ `clear_data`（`scope=solutions/plots/mesh/all`） |
+| `comsol_inspect` | 只读查看当前模型完整结构：参数、组件/几何/物理场/材料/选择/网格/研究/解/数据集/结果 |
+| `comsol_datasets` | 只读列出数据集与求解数据状态：`tag`、`label`、`solution`、`has_data` |
+| `comsol_geometry` | 几何特征树：`list/create/update/delete/run`（Block/Cylinder/Sphere/Rectangle/Circle/Import/布尔运算） |
+| `comsol_selection` | 命名选择（Box/Ball/Explicit）：`list/create/remove` |
 | `comsol_material` | 材料：`list/create/update/remove`，内置预设铜/铝/钢/硅/水/空气或自定义物性 |
-| `comsol_physics` | 物理场接口与特征：`list/add_interface/add_feature/update_feature/remove_feature/remove_interface`，绑定实体编号或命名选择 |
-| `comsol_mesh` | 网格序列：`list/build/size/add/update/remove/stats`，全局等级、局部细化、边界层、扫掠、质量统计 |
-| `comsol_study` | 研究（Stationary/Transient/Eigenfrequency/Frequency）与参数扫描：`list/create/add_step/set/remove`、`sweep_add/sweep_list/sweep_remove` |
-| `comsol_params` | 读取或设置全局参数（`200[A]`、`1.5[mm]` 等 COMSOL 表达式；`evaluate=true` 返回 SI 数值） |
+| `comsol_physics` | 物理场接口与特征：`list/add_interface/add_feature/update_feature/remove_feature/remove_interface` |
+| `comsol_mesh` | 网格：`list/build/size/add/update/remove/stats`，尺寸等级、局部细化、边界层、扫掠、质量统计 |
+| `comsol_study` | 研究：`list/create/add_step/set/remove`（Stationary/Transient/Eigenfrequency/Frequency） |
+| `comsol_sweep` | 参数扫描：`list/add/remove`（参数名 + 取值串，单位自动推断） |
+| `comsol_params` | 读取或设置全局参数（`200[A]`、`1.5[mm]` 等 COMSOL 表达式；`evaluate=True` 返回 SI 数值） |
 | `comsol_solve` | 前台/后台运行研究；返回 `job_id`、`solutions_count`、`datasets`（`tag`/`label`/`has_data`） |
 | `comsol_diagnose` | 求解前体检：几何、材料、物理场边界、网格、研究、结果状态 → `sections/issues/warnings/recommendations/next_steps` |
-| `comsol_results` | 结果后处理：`eval`（min/max/mean）、`plot`（PNG）、`export`（CSV，含坐标/扫描轴）、`report`（Markdown + 图） |
-| `comsol_help` | 只读参考：`topic=...` 离线速查（geometry/heat/solid/flow/electrostatics/selection/mesh/transmission_line/study/sweep/datasets）；`kind=...` 查询当前模型节点的可设置属性目录 |
+| `comsol_eval` | 表达式求值统计（min/max/mean；复数按模统计）；数据未计算返回 `NO_SOLUTION_DATA` |
+| `comsol_export` | 导出 CSV（含坐标或扫描轴列；复数拆为 real/imag 两列） |
+| `comsol_plot` | 画结果图并导出 PNG（1D 线图或 2D/3D 表面图） |
+| `comsol_report` | 生成 Markdown 报告（参数/几何/材料/物理场/网格/研究/验证/结果统计）+ 结果图 PNG |
+| `comsol_properties` | 只读查询节点可设置属性名、当前值和允许值（写 `properties` 前查） |
+| `comsol_help` | 离线速查（geometry/heat/solid/flow/electrostatics/selection/mesh/transmission_line/study/sweep/datasets） |
 | `comsol_python` | 执行 Python 直接调 COMSOL Java API（逃生舱，完全权限） |
-| `comsol_desktop` | COMSOL Desktop 联动：`launch`（启动并连接后端，可带 `open_file`）、`screenshot`（截窗口为 PNG） |
+| `comsol_desktop` | 启动 COMSOL Desktop 并以 client 模式连接当前后端 |
+| `comsol_screenshot` | 截取 COMSOL 窗口为 PNG |
 
 ## 稳定性与失败语义
 
 - 所有 COMSOL Java 调用都经过同一个工作线程。并行的工具调用会排队，绝不会从其他线程访问 JVM。
-- 长时间调用会返回 `task_id`；客户端等待超时意味着**仍在运行**，而不是失败。`comsol_session(action="status")` 会展示 `worker.current`、`worker.pending` 以及最近五个任务。
-- 求解运行期间，只有 `comsol_session(action="status")` 可用。其他工具会快速失败并返回 `MODEL_BUSY`，而不是在队列中挂起。
-- `comsol_model(action="save")` 在写入前会复制一份带时间戳的备份。失败时返回 `save_succeeded`、`backup_created` 和 `original_integrity_verified`；文件存在性检查返回 `true` 并不能证明旧内容完好，因此请保留备份。
-- `comsol_session(action="stop")` 会释放客户端，但 JVM 无法在同一进程中重新创建。需要重启 MCP 服务器才能重新连接。
+- 长时间调用会返回 `task_id`；客户端等待超时意味着**仍在运行**，而不是失败。`comsol_status` 会展示 `worker.current`、`worker.pending` 以及最近五个任务。
+- 求解运行期间，只有 `comsol_status` 可用。其他工具会快速失败并返回 `MODEL_BUSY`，而不是在队列中挂起。
+- `comsol_save` 在写入前会复制一份带时间戳的备份。失败时返回 `save_succeeded`、`backup_created` 和 `original_integrity_verified`；文件存在性检查返回 `true` 并不能证明旧内容完好，因此请保留备份。
+- `comsol_stop` 会释放客户端，但 JVM 无法在同一进程中重新创建。需要重启 MCP 服务器才能重新连接。
 - 后台线程定期探测 COMSOL server 端口。后端崩溃（常见于内存不足）或被杀后，状态变为 `backend_lost`，在途调用返回 `BACKEND_LOST`，后续调用立即失败并提示重启 MCP 服务；模型文件不受影响。
 - `comsol_model(action="clear_data")` 可清除求解/绘图/网格数据来释放内存，设置、研究、图组、数据集节点保留，重算即可恢复。
 - 空闲看门狗仅在 `busy=false` **且**工作队列为空时才退出，因此长时间的前台求解绝不会被终止。
-- `comsol_session(action="status")` 还会报告工作线程存活状态、当前任务、最近的任务结果和后端端口可达性。
+- `comsol_status` 还会报告工作线程存活状态、当前任务、最近的任务结果和后端端口可达性。
 
 详情与故障排查：[docs/STABILITY.md](docs/STABILITY.md)。
 
@@ -237,7 +234,7 @@ python tests\validate_test.py
 
 COMSOL 支持客户端–服务器模式，其中服务器拥有模型，而 Desktop 仅作为查看器。
 
-1. 请助手运行 `comsol_session(action="start")`。服务器会在端口 2036 上启动。
+1. 请助手运行 `comsol_start`。服务器会在端口 2036 上启动。
 2. 启动客户端：
    ```powershell
    .\start_client.ps1
@@ -269,7 +266,7 @@ python examples\plate_with_holes.py
 
 ## 逃生通道
 
-15 个工具未覆盖的任何操作都可以通过 `comsol_python` 完成，它暴露了 `model`、`java`、`client`、`mph`、`np`：
+27 个工具未覆盖的任何操作都可以通过 `comsol_python` 完成，它暴露了 `model`、`java`、`client`、`mph`、`np`：
 
 ```python
 ht = java.modelNode('comp1').physics('ht')
@@ -302,10 +299,10 @@ flux.set('q0', '1e4[W/m^2]')
 
 ## 局限性
 
-- 每个进程只能有一个 COMSOL 客户端：调用 `comsol_session(action="stop")` 后，必须重启 MCP 进程才能再次连接（JVM 限制）。
+- 每个进程只能有一个 COMSOL 客户端：调用 `comsol_stop` 后，必须重启 MCP 进程才能再次连接（JVM 限制）。
 - COMSOL Java API 未公开取消正在运行的求解；长时间求解必须等待完成，或者重启 COMSOL 进程。
 - 求解期间的进度报告较粗略 —— 任务要么在运行，要么已完成，没有百分比。
-- `comsol_desktop(action="screenshot")` 在截图前会将 COMSOL 窗口带到前台；它会短暂抢占焦点。
+- `comsol_screenshot` 在截图前会将 COMSOL 窗口带到前台；它会短暂抢占焦点。
 - Windows 专用辅助功能：截图和启动 Desktop。其余所有功能在 MPh 可用的地方都可以工作。
 
 ## 致谢

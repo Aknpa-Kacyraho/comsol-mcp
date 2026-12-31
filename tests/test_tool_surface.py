@@ -1,4 +1,4 @@
-"""工具面（15 个工具的 schema / annotations）与合并后 action 分发的离线测试。
+"""工具面（27 个工具的 schema / annotations）与工具路由的离线测试。
 
 在项目根目录运行 python -B -m unittest discover -s tests -p test_tool_surface.py。
 """
@@ -11,21 +11,33 @@ from unittest.mock import Mock, patch
 import comsol_mcp.server as s
 
 EXPECTED_TOOLS = {
-    "comsol_session",
+    "comsol_status",
+    "comsol_start",
+    "comsol_stop",
+    "comsol_open",
+    "comsol_save",
     "comsol_model",
     "comsol_inspect",
+    "comsol_datasets",
     "comsol_geometry",
+    "comsol_selection",
     "comsol_material",
     "comsol_physics",
     "comsol_mesh",
     "comsol_study",
+    "comsol_sweep",
+    "comsol_params",
     "comsol_solve",
     "comsol_diagnose",
-    "comsol_params",
-    "comsol_results",
+    "comsol_eval",
+    "comsol_export",
+    "comsol_plot",
+    "comsol_report",
+    "comsol_properties",
     "comsol_help",
     "comsol_python",
     "comsol_desktop",
+    "comsol_screenshot",
 }
 
 
@@ -35,9 +47,9 @@ class ToolSurface(unittest.TestCase):
         cls.tools = [t.model_dump(by_alias=True, exclude_none=True) for t in asyncio.run(s.mcp.list_tools())]
         cls.by_name = {t["name"]: t for t in cls.tools}
 
-    def test_fifteen_disjoint_tools(self):
+    def test_expected_tool_set(self):
         self.assertEqual(set(self.by_name), EXPECTED_TOOLS)
-        self.assertEqual(len(self.tools), 15)
+        self.assertEqual(len(self.tools), 27)
 
     def test_every_tool_has_title_description_and_annotations(self):
         for name, tool in self.by_name.items():
@@ -49,6 +61,11 @@ class ToolSurface(unittest.TestCase):
             if annotations["readOnlyHint"]:
                 self.assertFalse(annotations["destructiveHint"], name)
 
+    def test_read_only_tools_are_marked(self):
+        for name in ("comsol_status", "comsol_inspect", "comsol_datasets", "comsol_properties",
+                     "comsol_help", "comsol_diagnose", "comsol_eval"):
+            self.assertTrue(self.by_name[name]["annotations"]["readOnlyHint"], name)
+
     def test_every_parameter_has_schema_description(self):
         for name, tool in self.by_name.items():
             props = tool["inputSchema"].get("properties", {})
@@ -56,75 +73,96 @@ class ToolSurface(unittest.TestCase):
             self.assertEqual(missing, [], name)
 
 
-class Dispatchers(unittest.TestCase):
-    def test_session_unknown_action(self):
-        data = json.loads(s.comsol_session(action="bogus"))
-        self.assertIn("status/start/stop", data["error"])
+class Routing(unittest.TestCase):
+    def test_status_returns_state(self):
+        data = json.loads(s.comsol_status())
+        self.assertIn("connection_state", data)
+        self.assertIn("worker", data)
 
-    def test_results_action_validation(self):
-        self.assertIn("eval/plot/export/report", json.loads(s.comsol_results(action="bogus"))["error"])
-        self.assertIn("expression", json.loads(s.comsol_results(action="eval"))["error"])
-        self.assertIn("file", json.loads(s.comsol_results(action="export", expression="T"))["error"])
-
-    def test_model_dispatch_validation(self):
-        self.assertIn("path", json.loads(s.comsol_model(action="open"))["error"])
+    def test_input_validation(self):
+        missing_path = json.loads(s.comsol_open())["error"]
+        self.assertIn("path", missing_path)
+        self.assertIn("new=true", missing_path)
+        self.assertIn("expression", json.loads(s.comsol_eval())["error"])
+        self.assertIn("expression", json.loads(s.comsol_export(expression="T"))["error"])
+        self.assertIn("file", json.loads(s.comsol_export(expression="T"))["error"])
+        self.assertIn("expression", json.loads(s.comsol_plot())["error"])
         self.assertIn("name", json.loads(s.comsol_model(action="use"))["error"])
 
-    def test_model_open_new_use_save_route_to_impls(self):
+    def test_open_and_save_route_to_model_impls(self):
         with patch.object(s, "_model_open", return_value='{"opened":1}') as opened, patch.object(
             s, "_model_save", return_value='{"saved":1}'
-        ) as saved, patch.object(s, "_model_use", return_value='{"used":1}') as used:
-            s.comsol_model(action="open", path="x.mph")
+        ) as saved:
+            self.assertEqual(s.comsol_open(path="x.mph"), '{"opened":1}')
             opened.assert_called_once_with("x.mph", False, "")
-            s.comsol_model(action="new", name="demo")
+            s.comsol_open(new=True, name="demo")
             opened.assert_called_with("", True, "demo")
-            s.comsol_model(action="use", name="demo")
-            used.assert_called_once_with("demo")
-            s.comsol_model(action="save", path="out.mph", version=True, backup=False)
+            self.assertEqual(s.comsol_save(path="out.mph", version=True, backup=False), '{"saved":1}')
             saved.assert_called_once_with("out.mph", False, True)
 
-    def test_help_topic_and_kind_modes(self):
-        topics = json.loads(s.comsol_help(topic="no-such-topic"))
-        self.assertIn("datasets", topics["topics"])
-        cheat = json.loads(s.comsol_help(topic="datasets"))
-        self.assertIn("comsol_inspect", cheat["cheatsheet"])
-        with patch.object(s, "_properties_job", return_value={"kind": "material", "properties": []}) as job:
-            data = json.loads(s.comsol_help(kind="material", tag="mat1"))
-        job.assert_called_once_with("material", "", "", "mat1", "", "def")
-        self.assertEqual(data["kind"], "material")
+    def test_eval_export_plot_report_route_to_impls(self):
+        with patch.object(s, "_results_eval", return_value='{"k":"eval"}') as ev, patch.object(
+            s, "_results_export", return_value='{"k":"export"}'
+        ) as ex, patch.object(s, "_results_plot", return_value='{"k":"plot"}') as pl, patch.object(
+            s, "_results_report", return_value='{"k":"report"}'
+        ) as rp:
+            self.assertEqual(s.comsol_eval("T", unit="degC", dataset="dset2"), '{"k":"eval"}')
+            ev.assert_called_once_with("T", "degC", "dset2")
+            s.comsol_export("T", "out.csv", unit="degC", dataset="dset1", axis_expression="x")
+            ex.assert_called_once_with("T", "out.csv", "degC", "dset1", "x")
+            s.comsol_plot("T", title="t", width=800, height=600)
+            pl.assert_called_once_with("T", "", "t", "", 800, 600, "")
+            s.comsol_report(expressions=["T"], include_plot=False)
+            rp.assert_called_once_with(["T"], "", "", False, 900, 650)
 
-    def test_geometry_routes_selection_actions(self):
+    def test_geometry_selection_sweep_properties_route(self):
         with patch.object(s, "_need_model", return_value=Mock()), patch.object(
             s, "_selection_job", return_value={"selection": "sel_1"}
         ) as job:
-            data = json.loads(
-                s.comsol_geometry(action="create_selection", tag="left", selection_type="Box", box=[0, 1, 0, 1])
-            )
+            data = json.loads(s.comsol_selection(action="create", tag="left", selection_type="Box", box=[0, 1, 0, 1]))
+        self.assertEqual(data["selection"], "sel_1")
         self.assertEqual(job.call_args.args[0], "create")
         self.assertEqual(job.call_args.args[2], "left")
-        self.assertEqual(data["selection"], "sel_1")
 
-    def test_study_routes_sweep_actions(self):
         with patch.object(s, "_need_model", return_value=Mock()), patch.object(
             s, "_sweep_job", return_value={"study": "std1", "parameters": ["L"]}
-        ) as job:
-            data = json.loads(s.comsol_study(action="sweep_add", study="std1", parameters=["L"], values=["0.1 0.2"]))
-        job.assert_called_once_with("add", "std1", ["L"], ["0.1 0.2"])
+        ) as sweep:
+            data = json.loads(s.comsol_sweep(action="add", study="std1", parameters=["L"], values=["0.1 0.2"]))
+        sweep.assert_called_once_with("add", "std1", ["L"], ["0.1 0.2"])
         self.assertEqual(data["parameters"], ["L"])
 
-    def test_inspect_datasets_section(self):
+        model = Mock()
+        model.java = Mock()
+        model.java.study.return_value.tags.return_value = ["std1"]
+        with patch.object(s, "_need_model", return_value=model):
+            bad = json.loads(s.comsol_sweep(action="bogus", study="std1"))
+        self.assertIn("list/add/remove", bad["error"])
+
+        with patch.object(s, "_properties_job", return_value={"kind": "material", "properties": []}) as props:
+            data = json.loads(s.comsol_properties(kind="material", tag="mat1"))
+        props.assert_called_once_with("material", "", "", "mat1", "", "def")
+        self.assertEqual(data["kind"], "material")
+
+    def test_datasets_and_help(self):
         model = Mock()
         model.java = Mock()
         model.java.result.return_value.dataset.return_value.tags.return_value = []
         model.java.sol.return_value.tags.return_value = []
         with patch.object(s, "_need_model", return_value=model):
-            data = json.loads(s.comsol_inspect(section="datasets"))
-            bad = json.loads(s.comsol_inspect(section="bogus"))
-        self.assertEqual(data, {"datasets": []})
-        self.assertIn("all/datasets", bad["error"])
+            self.assertEqual(json.loads(s.comsol_datasets()), {"datasets": []})
+        topics = json.loads(s.comsol_help(topic="no-such-topic"))
+        self.assertIn("datasets", topics["topics"])
+        cheat = json.loads(s.comsol_help(topic="datasets"))
+        self.assertIn("comsol_datasets", cheat["cheatsheet"])
 
-    def test_desktop_unknown_action(self):
-        self.assertIn("launch/screenshot", json.loads(s.comsol_desktop(action="bogus"))["error"])
+    def test_desktop_and_screenshot_route(self):
+        with patch.object(s, "_desktop_launch", return_value='{"launched":1}') as launch, patch.object(
+            s, "_desktop_screenshot", return_value='{"image":1}'
+        ) as shot:
+            self.assertEqual(s.comsol_desktop("a.mph"), '{"launched":1}')
+            launch.assert_called_once_with("a.mph")
+            self.assertEqual(s.comsol_screenshot("x.png"), '{"image":1}')
+            shot.assert_called_once_with("x.png")
 
 
 if __name__ == "__main__":

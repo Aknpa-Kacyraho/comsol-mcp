@@ -3,8 +3,8 @@
 版本 0.4.0，检查日期 2026-11-30。从用户、设计师、工程师三个视角逐项检查，
 每项都对应一次实际修复或验证。
 
-> 这是 0.4.0 时期的历史记录，文中的 `comsol_status` / `comsol_start` / `comsol_open` / `comsol_selection` /
-> `comsol_sweep` / `comsol_export` 等工具名在 0.7.0 已合并到 15 个工具，对应关系见 README 的「从 0.6.0 迁移」。
+> 这是 0.4.0 时期的历史记录。0.7.0 曾把工具合并为 15 个，0.8.0 已按实际使用拆回 27 个：文中的工具名现在都还在，
+> 只有 `comsol_use` 并入了 `comsol_model(action="use")`（另新增了 `comsol_datasets`），详见 README 的工具表与迁移表。
 
 ## 用户视角
 

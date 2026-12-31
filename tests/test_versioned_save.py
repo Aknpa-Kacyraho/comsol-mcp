@@ -29,7 +29,7 @@ class SaveTest(unittest.TestCase):
                         lambda path, value=i: Path(path).write_bytes(str(value).encode())
                     )
                     result = json.loads(
-                        server.comsol_model(action="save", path=str(target), version=version, backup=not version)
+                        server.comsol_save(str(target), version=version, backup=not version)
                     )
                     self.assertTrue(result["ok"], result)
                     path = target.with_name(f"模型.v1{marker}20261207-140000{suffix}.mph")

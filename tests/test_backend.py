@@ -101,7 +101,7 @@ class BackendWatch(unittest.TestCase):
             self.assertIsNone(s.STATE["current"])
             self.assertFalse(s.STATE["busy"])
             worker.mark_backend_lost.assert_called_once_with(2036, "端口 2036 连续 2 次探测无响应")
-            data = json.loads(s.comsol_session(action="status"))
+            data = json.loads(s.comsol_status())
             self.assertEqual(data["connection_state"], "backend_lost")
             self.assertIn("重启 comsol MCP", data["hint"])
 
@@ -203,10 +203,10 @@ class NoSolutionDataErrors(unittest.TestCase):
         with patch.object(s, "_need_model", return_value=model), patch.object(
             s, "evaluate_options", return_value={}
         ):
-            data = json.loads(s.comsol_results(action="eval", expression="tl.S11", dataset="dset10"))
+            data = json.loads(s.comsol_eval("tl.S11", dataset="dset10"))
         self.assertEqual(data["error_code"], "NO_SOLUTION_DATA")
         self.assertEqual(data["dataset"], "dset10")
-        self.assertIn("comsol_inspect", data["hint"])
+        self.assertIn("comsol_datasets", data["hint"])
 
     def test_export_does_not_swallow_missing_axis_data(self):
         model = Mock()
@@ -219,7 +219,7 @@ class NoSolutionDataErrors(unittest.TestCase):
         ), patch.object(s, "evaluate_options", return_value={}):
             target = Path(folder) / "out.csv"
             data = json.loads(
-                s.comsol_results(action="export", expression="V", file=str(target), dataset="dset3", axis_expression="x")
+                s.comsol_export("V", str(target), dataset="dset3", axis_expression="x")
             )
             self.assertEqual(data["error_code"], "NO_SOLUTION_DATA")
             self.assertFalse(target.exists())

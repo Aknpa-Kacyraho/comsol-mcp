@@ -43,13 +43,13 @@ def main():
     t0 = time.time()
     print(f"work dir: {HOME}")
 
-    st = call("comsol_session", action="status")
+    st = call("comsol_status")
     check("status before start", st["connected"] is False)
 
-    started = call("comsol_session", action="start", port=0, cores=2)
+    started = call("comsol_start", port=0, cores=2)
     check("server started", started.get("connected") is True, f"port={started.get('port')}")
 
-    created = call("comsol_model", action="new", name="smoke")
+    created = call("comsol_open", new=True, name="smoke")
     check("model created", created.get("name") == "smoke")
 
     build = call(
@@ -86,25 +86,25 @@ j.study().create('std1').create('stat', 'Stationary')
     solved = call("comsol_solve")
     check("solved", "elapsed_s" in solved, f"{solved.get('elapsed_s')}s")
 
-    ev = call("comsol_results", action="eval", expression="T", unit="degC")
+    ev = call("comsol_eval", expression="T", unit="degC")
     check("eval range", abs(ev.get("max", 0) - 100) < 0.01 and abs(ev.get("min", 0) - 20) < 0.01, f"{ev.get('min')}..{ev.get('max')}")
 
-    phasor = call("comsol_results", action="eval", expression="(3+4*i)*T", dataset="dset1")
+    phasor = call("comsol_eval", expression="(3+4*i)*T", dataset="dset1")
     check("complex magnitude", phasor.get("statistic") == "magnitude"
           and abs(phasor["max"] - 5 * 373.15) < 0.01)
-    table = call("comsol_results", action="export", expression="(3+4*i)*T", file="complex.csv",
+    table = call("comsol_export", expression="(3+4*i)*T", file="complex.csv",
                  dataset="dset1", axis_expression="x")
     check("complex csv", table.get("columns") == [
         "index", "x", "real((3+4*i)*T)", "imag((3+4*i)*T)"
     ])
 
-    plot = call("comsol_results", action="plot", expression="T", unit="degC")
+    plot = call("comsol_plot", expression="T", unit="degC")
     check("plot exported", plot.get("exists") is True)
 
-    export = call("comsol_results", action="export", expression="T", file="values.csv", unit="degC")
+    export = call("comsol_export", expression="T", file="values.csv", unit="degC")
     check("csv exported", export.get("rows", 0) > 0)
 
-    saved = call("comsol_model", action="save", path="smoke_out.mph")
+    saved = call("comsol_save", path="smoke_out.mph")
     check("model saved", Path(saved.get("saved", "")).exists())
 
     print(f"\nfinished in {time.time()-t0:.1f}s")
@@ -121,6 +121,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_session(action="stop", stop_server=True)
+            s.comsol_stop(stop_server=True)
         except Exception:
             pass
