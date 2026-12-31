@@ -23,9 +23,20 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **长时间求解** —— 后台求解并通过状态轮询获取进度，而不是阻塞工具调用。
 - **安全保存** —— 覆盖模型前先创建带时间戳的 `.bak-*` 备份。
 
-## 0.8.0 使用说明
+## 0.8.1 使用说明
 
-重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.0`。0.7.0 曾把 28 个工具合并为 15 个以贴合 TDQS 的“3–15 个工具”建议；0.8.0 改回**按实际使用划分**：高频、各有独立参数与语义的操作重新独立成工具（`comsol_status` / `comsol_start` / `comsol_stop`、`comsol_open` / `comsol_save`、`comsol_datasets`、`comsol_selection`、`comsol_sweep`、`comsol_eval` / `comsol_export` / `comsol_plot` / `comsol_report`、`comsol_properties`、`comsol_screenshot`），只保留天然同资源的合并（`comsol_model` 管 list/use/rename/remove/clear_data；`comsol_help` 只做离线速查）。0.7.0 真正有价值的改进全部保留：每个工具的标题与 MCP 行为注解（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）、逐参数 schema 描述（覆盖率 100%）、按“用途 / 何时用与不用 / 替代工具 / 副作用”重写的说明，以及 Explicit 命名选择的修复。
+重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.1`。0.8.1 是 0.8.0 的自检修复版，工具面仍是按实际使用划分的 **27 个工具**（不新增、不合并工具）：修复 1D 点特征 `dimension=0` 被当成自动推断、`comsol_diagnose(physics_type="general")` 误报类型不匹配、`comsol_help(topic="study")` 频域写成 `freq`（应为 `plist`）、`comsol_plot` 未求解时未返回 `NO_SOLUTION_DATA` 且 `dataset` 不支持 label；`comsol_material` 新增 `selection` / `named_selection` 绑定域；`comsol_study` 的 `study` 省略时作用于第一个研究；`update` / `set` 漏传属性会报 `INVALID_ARGUMENT`；`MODEL_STALE` / `MODEL_AMBIGUOUS` / `CLIENT_DISCONNECTED` 补上 `error_code`；最近任务的 `operation` 统一为 `comsol_*` 工具名；`comsol_python` 暴露 `jpype` 并把刷新状态改为 best-effort。
+
+### 0.8.1 兼容性提示
+
+- `comsol_physics.dimension` 默认值由 `0` 改为省略/`null`；旧调用若用 `0` 表示“自动推断”，应改为省略或 `null`；显式 `0` 现在表示零维实体（如 1D 点特征 `LumpedPort`）。
+- `comsol_material` 新增可选参数 `selection` / `named_selection`（向后兼容的 schema 扩展；两者互斥，命名选择须已存在）。
+- 空 `update` / `set`（`comsol_geometry` / `comsol_material` / `comsol_physics` / `comsol_mesh` / `comsol_study`）以前静默成功，现在返回 `INVALID_ARGUMENT`。
+- `comsol_mesh` 的 `size` 只改尺寸；`build` 时若还没有网格操作节点，会在二维/三维自动创建默认 `FreeTri`/`FreeTet`（响应返回 `features` 可见）。
+- `comsol_save` 等待超时且任务可能仍在执行时返回 `error_code="TASK_TIMEOUT"`、`ok=null`、`save_succeeded=null`，不要立即重试或关闭模型；先 `comsol_status` 查看 `worker.current`/`recent_tasks`。
+- `comsol_report` / `comsol_screenshot` 的 `idempotentHint` 改为 `false`；`comsol_python` 增加 `openWorldHint=true`（受信任环境逃生口，不是沙箱）。
+
+0.8.0 的工具面如下：0.7.0 曾把 28 个工具合并为 15 个以贴合 TDQS 的“3–15 个工具”建议；0.8.0 改回**按实际使用划分**：高频、各有独立参数与语义的操作重新独立成工具（`comsol_status` / `comsol_start` / `comsol_stop`、`comsol_open` / `comsol_save`、`comsol_datasets`、`comsol_selection`、`comsol_sweep`、`comsol_eval` / `comsol_export` / `comsol_plot` / `comsol_report`、`comsol_properties`、`comsol_screenshot`），只保留天然同资源的合并（`comsol_model` 管 list/use/rename/remove/clear_data；`comsol_help` 只做离线速查）。0.7.0 真正有价值的改进全部保留：每个工具的标题与 MCP 行为注解（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）、逐参数 schema 描述（覆盖率 100%）、按“用途 / 何时用与不用 / 替代工具 / 副作用”重写的说明，以及 Explicit 命名选择的修复。
 
 - 共 27 个工具（= 0.6.0 的 28 个去掉并入 `comsol_model(action="use")` 的 `comsol_use`）。
 - `tdqs lint` 仍为 0 findings、0 shadowing 候选；工具数不在 3–15 的评分甜区，但按真实使用更顺手。
@@ -49,11 +60,13 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 ### 行为要点
 
 - 数据集：`comsol_solve` 返回 `solutions_count` 与 `datasets`（`tag`、`label`、`solution`、`has_data`）；`comsol_eval` / `comsol_export` / `comsol_plot` 的 `dataset` 可传 tag（`dset3`）或 label，`comsol_datasets` 单独列出。`has_data=false` 表示未求解或数据被清除，此时返回 `NO_SOLUTION_DATA`，先 `comsol_solve` 重算。
-- 内存：`comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` 清除计算数据、保留设置；扫描点很多时导出后清一次。COMSOL server 崩溃（常见于内存不足）后状态为 `backend_lost`，调用返回 `BACKEND_LOST`，重启 MCP 服务再 `comsol_start`。探测间隔用 `COMSOL_MCP_BACKEND_CHECK` 调整（默认 2 秒，`0` 关闭）。
+- 内存：`comsol_model(action="clear_data", scope="solutions" / "plots" / "mesh" / "all")` 清除计算数据、保留设置；扫描点很多时导出后清一次。COMSOL server 崩溃（常见于内存不足）后状态为 `backend_lost`，需要 Worker 的调用返回 `BACKEND_LOST`（`comsol_status` / `comsol_help` 仍可用），重启 MCP 服务再 `comsol_start`。探测间隔用 `COMSOL_MCP_BACKEND_CHECK` 调整（默认 2 秒，`0` 关闭）。
 - 求值/导出：复数按模统计（复数标量保留 `real`/`imag`），导出拆为 `real(...)`/`imag(...)` 两列；`axis_expression` 留空时只写与结果形状一致的空间坐标；扫频填 `freq`、单参数扫描填参数名（SI 单位）。
-- 后台求解：`background=true` 立即返回 `job_id`，用 `comsol_status` 轮询；后台求解期间只有 `comsol_status` 可调用，其他工具返回 `MODEL_BUSY`。
+- 后台求解：`background=true` 立即返回 `job_id`，用 `comsol_status` 轮询；后台求解期间只有 `comsol_status` 与离线的 `comsol_help` 可调用，其他需要 COMSOL 的工具返回 `MODEL_BUSY`。
 - 保存：`comsol_save(version=True)` 生成 `<name>_<timestamp>.mph`（同秒追加 `-2`、`-3`）；`backup=True` 先把旧文件复制为 `.bak-时间戳`，备份失败则取消保存；失败码有 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` 等。
-- 显式命名选择：`comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])`（0.7.0 起修复了 Explicit 选择在 COMSOL 6.4 上创建失败的问题）。
+- 材料作用域：`comsol_material(action="create"/"update", selection=[1])` 或 `named_selection="core"` 把材料绑定到域；`action="list"` 返回每个材料的 `domains`。
+- 命名选择：`entity_dim` 是 COMSOL 实体维度（随几何维度变化）：2D 域=2、边界=1；3D 域=3、面=2、边=1；0=自动取几何维度。显式选择 `comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])`（0.7.0 起修复了 Explicit 选择在 COMSOL 6.4 上创建失败的问题）。
+- 物理场特征维度：`dimension` 留空按几何自动推断（3D 边界 2、2D 边界 1、1D 为 1）；1D 点特征（如传输线 `LumpedPort`）显式传 `dimension=0`，1D 域特征传 `dimension=1`。
 
 例如，求解后先确认数据集，再按实际 tag 导出复数反射系数：
 
@@ -189,7 +202,7 @@ python tests\validate_test.py
 | `comsol_datasets` | 只读列出数据集与求解数据状态：`tag`、`label`、`solution`、`has_data` |
 | `comsol_geometry` | 几何特征树：`list/create/update/delete/run`（Block/Cylinder/Sphere/Rectangle/Circle/Import/布尔运算） |
 | `comsol_selection` | 命名选择（Box/Ball/Explicit）：`list/create/remove` |
-| `comsol_material` | 材料：`list/create/update/remove`，内置预设铜/铝/钢/硅/水/空气或自定义物性 |
+| `comsol_material` | 材料：`list/create/update/remove`，内置预设铜/铝/钢/硅/水/空气或自定义物性；`selection` / `named_selection` 绑定域 |
 | `comsol_physics` | 物理场接口与特征：`list/add_interface/add_feature/update_feature/remove_feature/remove_interface` |
 | `comsol_mesh` | 网格：`list/build/size/add/update/remove/stats`，尺寸等级、局部细化、边界层、扫掠、质量统计 |
 | `comsol_study` | 研究：`list/create/add_step/set/remove`（Stationary/Transient/Eigenfrequency/Frequency） |
@@ -211,7 +224,7 @@ python tests\validate_test.py
 
 - 所有 COMSOL Java 调用都经过同一个工作线程。并行的工具调用会排队，绝不会从其他线程访问 JVM。
 - 长时间调用会返回 `task_id`；客户端等待超时意味着**仍在运行**，而不是失败。`comsol_status` 会展示 `worker.current`、`worker.pending` 以及最近五个任务。
-- 求解运行期间，只有 `comsol_status` 可用。其他工具会快速失败并返回 `MODEL_BUSY`，而不是在队列中挂起。
+- 求解运行期间，只有 `comsol_status` 与离线的 `comsol_help` 可用。其他需要 COMSOL 的工具会快速失败并返回 `MODEL_BUSY`，而不是在队列中挂起。
 - `comsol_save` 在写入前会复制一份带时间戳的备份。失败时返回 `save_succeeded`、`backup_created` 和 `original_integrity_verified`；文件存在性检查返回 `true` 并不能证明旧内容完好，因此请保留备份。
 - `comsol_stop` 会释放客户端，但 JVM 无法在同一进程中重新创建。需要重启 MCP 服务器才能重新连接。
 - 后台线程定期探测 COMSOL server 端口。后端崩溃（常见于内存不足）或被杀后，状态变为 `backend_lost`，在途调用返回 `BACKEND_LOST`，后续调用立即失败并提示重启 MCP 服务；模型文件不受影响。

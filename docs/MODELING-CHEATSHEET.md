@@ -79,7 +79,7 @@ comsol_selection(action="create", tag="sel_top", selection_type="Box",
 ```
 
 - 2D 可只给 4 个数，工具自动补 z。
-- 域选择 `entity_dim=3`，面 `2`，边 `1`。
+- `entity_dim` 是 COMSOL 实体维度，随几何维度变化：2D 域=2、边界=1；3D 域=3、面=2、边=1；`0`=自动取几何维度。
 - 默认 `condition` 按维度自动选：域用 `intersects`，面/边用 `inside`。
 
 ### 按编号（适合参数化）

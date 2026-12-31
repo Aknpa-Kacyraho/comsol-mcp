@@ -23,9 +23,20 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **Long solves** — background solving with status polling instead of blocked tool calls.
 - **Safe saves** — timestamped `.bak-*` backups before overwriting a model.
 
-## 0.8.0 Notes
+## 0.8.1 Notes
 
-After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.8.0`. Version 0.7.0 had merged 28 tools into 15 to fit the TDQS "3–15 tools" hint; 0.8.0 goes back to **splitting by real usage**: high-frequency operations with their own parameters and semantics are standalone tools again (`comsol_status` / `comsol_start` / `comsol_stop`, `comsol_open` / `comsol_save`, `comsol_datasets`, `comsol_selection`, `comsol_sweep`, `comsol_eval` / `comsol_export` / `comsol_plot` / `comsol_report`, `comsol_properties`, `comsol_screenshot`), keeping only natural same-resource merges (`comsol_model` for list/use/rename/remove/clear_data; `comsol_help` for offline cheat sheets). Everything valuable from 0.7.0 is kept: titles and MCP behaviour annotations (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`), a schema description for every parameter (100% coverage), descriptions rewritten around purpose / when to use and when not / named alternatives / side effects, and the Explicit selection fix.
+After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.8.1`. 0.8.1 is a self-check fix release on top of 0.8.0; the tool surface is still the **27 usage-driven tools** (no tools added or merged). It fixes 1D point features where `dimension=0` was treated as auto-detect, `comsol_diagnose(physics_type="general")` falsely reporting a physics mismatch, `comsol_help(topic="study")` teaching `freq` instead of `plist` for frequency studies, and `comsol_plot` not mapping unsolved data to `NO_SOLUTION_DATA` or resolving dataset labels. `comsol_material` gains `selection` / `named_selection` to bind domains; `comsol_study` defaults `study` to the first study; `update` / `set` with no properties now returns `INVALID_ARGUMENT`; `MODEL_STALE` / `MODEL_AMBIGUOUS` / `CLIENT_DISCONNECTED` now carry `error_code`; recent-task `operation` names are consistently `comsol_*`; `comsol_python` exposes `jpype` and treats its state refresh as best-effort.
+
+### Compatibility notes for 0.8.1
+
+- `comsol_physics.dimension` default changed from `0` to omitted/`null`; old callers using `0` to mean "auto" should omit it or pass `null`; an explicit `0` now means a zero-dimensional entity (e.g. 1D point features such as `LumpedPort`).
+- `comsol_material` adds optional `selection` / `named_selection` (backward-compatible schema extension; mutually exclusive, the named selection must already exist).
+- Empty `update` / `set` (`comsol_geometry` / `comsol_material` / `comsol_physics` / `comsol_mesh` / `comsol_study`) used to succeed silently and now returns `INVALID_ARGUMENT`.
+- `comsol_mesh` `size` only changes sizes; `build` creates a default `FreeTri`/`FreeTet` operation for 2D/3D if none exists yet (visible in the returned `features`).
+- When `comsol_save` times out while the task may still be running, it returns `error_code="TASK_TIMEOUT"`, `ok=null`, `save_succeeded=null`; do not retry or close the model immediately — check `comsol_status` (`worker.current` / `recent_tasks`) first.
+- `comsol_report` / `comsol_screenshot` now have `idempotentHint=false`; `comsol_python` has `openWorldHint=true` (trusted escape hatch, not a sandbox).
+
+The 0.8.0 tool surface: 0.7.0 had merged 28 tools into 15 to fit the TDQS "3–15 tools" hint; 0.8.0 goes back to **splitting by real usage**: high-frequency operations with their own parameters and semantics are standalone tools again (`comsol_status` / `comsol_start` / `comsol_stop`, `comsol_open` / `comsol_save`, `comsol_datasets`, `comsol_selection`, `comsol_sweep`, `comsol_eval` / `comsol_export` / `comsol_plot` / `comsol_report`, `comsol_properties`, `comsol_screenshot`), keeping only natural same-resource merges (`comsol_model` for list/use/rename/remove/clear_data; `comsol_help` for offline cheat sheets). Everything valuable from 0.7.0 is kept: titles and MCP behaviour annotations (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`), a schema description for every parameter (100% coverage), descriptions rewritten around purpose / when to use and when not / named alternatives / side effects, and the Explicit selection fix.
 
 - 27 tools (= the 28 of 0.6.0 minus `comsol_use`, which lives on as `comsol_model(action="use")`).
 - `tdqs lint` still reports 0 findings and 0 shadowing candidates; the tool count is outside the 3–15 scoring sweet spot, but matches actual usage better.
@@ -49,11 +60,13 @@ After restarting the MCP server, call `comsol_status` and confirm that `mcp_vers
 ### Behaviour notes
 
 - Datasets: `comsol_solve` returns `solutions_count` and `datasets` (`tag`, `label`, `solution`, `has_data`); `comsol_eval` / `comsol_export` / `comsol_plot` accept a dataset `tag` (`dset3`) or label, and `comsol_datasets` lists them. `has_data=false` means unsolved or cleared data; calls return `NO_SOLUTION_DATA` until you re-run `comsol_solve`.
-- Memory: `comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` clears computed data while keeping the setup; clear once after exporting long sweeps. If the COMSOL server crashes (often out of memory), the state becomes `backend_lost` and calls return `BACKEND_LOST`; restart the MCP server and `comsol_start`. Probe interval: `COMSOL_MCP_BACKEND_CHECK` (default 2 s, `0` disables).
+- Memory: `comsol_model(action="clear_data", scope="solutions" / "plots" / "mesh" / "all")` clears computed data while keeping the setup; clear once after exporting long sweeps. If the COMSOL server crashes (often out of memory), the state becomes `backend_lost` and worker-backed calls return `BACKEND_LOST` (`comsol_status` / `comsol_help` still work); restart the MCP server and `comsol_start`. Probe interval: `COMSOL_MCP_BACKEND_CHECK` (default 2 s, `0` disables).
 - Evaluation/export: complex results are summarised by magnitude (complex scalars keep `real`/`imag`) and exported as `real(...)`/`imag(...)` columns; with an empty `axis_expression` only spatial coordinates matching the result shape are written; use `freq` for a frequency sweep or the parameter name for a single-parameter sweep (SI units).
-- Background solves: `background=true` returns `job_id` immediately; poll with `comsol_status`. While a background solve runs only `comsol_status` is available; other tools return `MODEL_BUSY`.
+- Background solves: `background=true` returns `job_id` immediately; poll with `comsol_status`. While a background solve runs only `comsol_status` and the offline `comsol_help` are available; other tools that need COMSOL return `MODEL_BUSY`.
 - Saving: `comsol_save(version=True)` writes `<name>_<timestamp>.mph` (`-2`, `-3` on same-second collisions); `backup=True` copies the old file to `.bak-<timestamp>` first and cancels the save if backup fails; failure codes include `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED`.
-- Explicit named selections: `comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])` (fixed since 0.7.0 for COMSOL 6.4).
+- Material scope: `comsol_material(action="create"/"update", selection=[1])` or `named_selection="core"` binds the material to domains; `action="list"` returns each material's `domains`.
+- Named selections: `entity_dim` is the COMSOL entity dimension (depends on geometry dimension): 2D domain=2, boundary=1; 3D domain=3, face=2, edge=1; 0=auto. Explicit selection: `comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])` (fixed since 0.7.0 for COMSOL 6.4).
+- Physics feature dimension: `dimension` left empty is inferred from the geometry (3D boundary 2, 2D boundary 1, 1D 1); pass `dimension=0` explicitly for 1D point features (e.g. transmission-line `LumpedPort`) and `dimension=1` for 1D domain features.
 
 For example, solve, confirm the dataset, then export the complex reflection coefficient by its actual tag:
 
@@ -191,7 +204,7 @@ except protocol messages.
 | `comsol_datasets` | Read-only dataset list with solution-data state: `tag`, `label`, `solution`, `has_data` |
 | `comsol_geometry` | Geometry feature tree: `list/create/update/delete/run` (Block/Cylinder/Sphere/Rectangle/Circle/Import/booleans) |
 | `comsol_selection` | Named selections (Box/Ball/Explicit): `list/create/remove` |
-| `comsol_material` | Materials: `list/create/update/remove`, presets (copper/aluminum/steel/silicon/water/air) or custom properties |
+| `comsol_material` | Materials: `list/create/update/remove`, presets (copper/aluminum/steel/silicon/water/air) or custom properties; `selection` / `named_selection` binds domains |
 | `comsol_physics` | Physics interfaces and features: `list/add_interface/add_feature/update_feature/remove_feature/remove_interface` |
 | `comsol_mesh` | Mesh: `list/build/size/add/update/remove/stats`, size levels, local refinement, boundary layers, swept meshes, quality stats |
 | `comsol_study` | Studies: `list/create/add_step/set/remove` (Stationary/Transient/Eigenfrequency/Frequency) |
@@ -213,7 +226,7 @@ except protocol messages.
 
 - All COMSOL Java calls go through one worker thread. Parallel tool calls queue; they never touch the JVM from another thread.
 - Long calls return a `task_id`; a client-side wait timeout means **still running**, not failed. `comsol_status` exposes `worker.current`, `worker.pending` and the last five tasks.
-- While a solve is running, only `comsol_status` is available. Other tools fail fast with `MODEL_BUSY` instead of hanging in the queue.
+- While a solve is running, only `comsol_status` and the offline `comsol_help` are available. Other tools that need COMSOL fail fast with `MODEL_BUSY` instead of hanging in the queue.
 - `comsol_save` copies a timestamped backup before writing. On failure it returns `save_succeeded`, `backup_created` and `original_integrity_verified`; a `true` file-exists check does not prove the old content is intact, so keep the backup.
 - `comsol_stop` releases the client, but the JVM cannot be re-created in the same process. Restart the MCP server to reconnect.
 - A background thread probes the COMSOL server port. If the backend crashes (often out of memory) or is killed, the state becomes `backend_lost`, the in-flight call returns `BACKEND_LOST`, and later calls fail fast with a hint to restart the MCP server; model files on disk are unaffected.

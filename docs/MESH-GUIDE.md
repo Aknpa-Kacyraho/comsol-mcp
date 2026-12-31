@@ -174,7 +174,7 @@ comsol_mesh(
     feature_type="Size",
     tag="size_edge",
     selection=[1],          # 边编号
-    entity_dim=1,           # 1=边，2=面，3=域
+    entity_dim=1,           # COMSOL 实体维度：2D 边=1、域=2；3D 边=1、面=2、域=3
     properties={"custom": "on", "hmax": 0.002}
 )
 comsol_mesh(action="build")

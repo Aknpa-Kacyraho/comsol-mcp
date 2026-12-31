@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "comsol-mcp"
-version = "0.8.0"
+version = "0.8.1"
 description = "MCP server that drives COMSOL Multiphysics through its Java API (via MPh), with a live COMSOL Desktop sharing the same session."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "PyYAML>=6"]
 
 [project.scripts]
 comsol-mcp = "comsol_mcp.server:main"

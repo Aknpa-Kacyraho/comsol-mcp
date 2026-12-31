@@ -209,12 +209,30 @@ def _set(**kwargs: Any) -> None:
 # --------------------------------------------------------------------------
 
 
+_OP_ALIASES = {
+    "_session_start": "comsol_start",
+    "_session_stop": "comsol_stop",
+    "_model_open": "comsol_open",
+    "_model_save": "comsol_save",
+    "_model_use": "comsol_model",
+    "_clear_model_data": "comsol_model",
+    "_selection_job": "comsol_selection",
+    "_sweep_job": "comsol_sweep",
+    "_properties_job": "comsol_properties",
+    "_diagnose_model": "comsol_diagnose",
+    "_results_eval": "comsol_eval",
+    "_results_plot": "comsol_plot",
+    "_results_export": "comsol_export",
+    "_results_report": "comsol_report",
+}
+
+
 def _op_name(fn) -> str:
     """从闭包函数的 __qualname__ 取出外层工具名，状态里比 'job' 可读。"""
     qualname = getattr(fn, "__qualname__", "") or ""
     head = qualname.split(".")[0]
     if head and not head.startswith("<") and head not in ("Worker", "_loop"):
-        return head
+        return _OP_ALIASES.get(head, head)
     return getattr(fn, "__name__", "job")
 
 
@@ -310,6 +328,44 @@ class NoSolutionData(RuntimeError):
         expr = f"，表达式 {expression}" if expression else ""
         super().__init__(
             f"数据集 {which} 尚未计算或求解数据已被清除{expr}；{self.hint}"
+        )
+
+
+class ModelAmbiguous(RuntimeError):
+    """当前模型对象失效，且会话里有多个同名模型可匹配。"""
+
+    code = "MODEL_AMBIGUOUS"
+
+    def __init__(self, name: str, tags: list[str | None]) -> None:
+        self.hint = "先用 comsol_model(action='use', name=...) 指定其中一个模型。"
+        super().__init__(
+            f"MODEL_AMBIGUOUS：会话里有多个同名模型 {name}（tag={tags}）；{self.hint}"
+        )
+
+
+class ModelStale(RuntimeError):
+    """当前模型对象已不在 COMSOL 会话中，且无法重新绑定。"""
+
+    code = "MODEL_STALE"
+
+    def __init__(self, name: str) -> None:
+        self.hint = (
+            "可能被 Desktop 关闭或卸载了；用 comsol_open 重新打开，"
+            "或用 comsol_model(action='list') / comsol_model(action='use') 切换。"
+        )
+        super().__init__(f"MODEL_STALE：当前模型 {name} 已不在 COMSOL 会话中；{self.hint}")
+
+
+class ClientDisconnected(RuntimeError):
+    """客户端存在但连接已断开，本进程无法重建 Client。"""
+
+    code = "CLIENT_DISCONNECTED"
+
+    def __init__(self, detail: str = "") -> None:
+        self.hint = "请重启 comsol MCP 服务后再连接。"
+        why = f"（{detail}）" if detail else ""
+        super().__init__(
+            f"CLIENT_DISCONNECTED：COMSOL 连接已断开，本进程无法重新创建 Client；{self.hint}{why}"
         )
 
 
@@ -551,6 +607,11 @@ def _error_payload(exc: BaseException) -> dict[str, Any]:
     """统一错误结构：保留 error_code/task_id/hint，别让客户端只看到一段字符串。"""
     data: dict[str, Any] = {"error": str(exc)}
     code = getattr(exc, "code", None)
+    if code is None:
+        if isinstance(exc, FileNotFoundError):
+            code = "FILE_NOT_FOUND"
+        elif isinstance(exc, ValueError):
+            code = "INVALID_ARGUMENT"
     if code is not None:
         data["error_code"] = code
     for attr in ("task_id", "operation", "hint", "retry_after_s", "pending", "job", "dataset", "expression"):
@@ -631,15 +692,9 @@ def _rebind_model(stale):
     if len(matches) > 1:
         tags = [_model_tag(m) for m in matches]
         log.warning("Model %s is ambiguous; candidates=%s", stale_name, tags)
-        raise RuntimeError(
-            f"MODEL_AMBIGUOUS：会话里有多个同名模型 {stale_name}（tag={tags}）。"
-            "先用 comsol_model(action='use', name=...) 指定其中一个。"
-        )
+        raise ModelAmbiguous(stale_name or stale_tag or "?", tags)
     log.warning("Model %s is stale and could not be rebound", stale_name or stale_tag or "?")
-    raise RuntimeError(
-        f"MODEL_STALE：当前模型 {stale_name or stale_tag or '?'} 已不在 COMSOL 会话中。"
-        "可能被 Desktop 关闭或卸载了；用 comsol_open 重新打开。"
-    )
+    raise ModelStale(stale_name or stale_tag or "?")
 
 
 def _need_model():
@@ -781,11 +836,7 @@ def _connect_or_start(port: int, cores: int | None, version: str | None):
                 CLIENT.models()
             except Exception as exc:
                 _set(connection_state="disconnected", disconnected_reason=str(exc))
-                raise RuntimeError(
-                    "CLIENT_DISCONNECTED：COMSOL 连接已断开，本进程无法重新创建 Client。"
-                    "请重启 comsol MCP 服务后再连接。"
-                    f"（{exc}）"
-                ) from exc
+                raise ClientDisconnected(str(exc)) from exc
             _set(connected=True, connection_state="connected", disconnected_reason=None)
         return CLIENT
 
@@ -883,6 +934,7 @@ threading.Thread(target=_backend_watch, name="backend-watch", daemon=True).start
 
 def _session_status() -> str:
     """只读：连接/后端/模型列表/后台任务状态。不碰 Worker，可在求解期间调用。"""
+    _touch()
     data = _status_dict()
     data["mcp_version"] = __version__
     data["worker"] = WORKER.status()
@@ -994,7 +1046,7 @@ def _session_stop(stop_server: bool = True) -> str:
         "只读查看 COMSOL 后端会话状态：连接、端口、后端可达性、COMSOL 版本、已加载/当前模型、后台求解进度、"
         "worker 任务与上次错误；不启动任何东西，求解期间也可调用。"
         "判断“现在连着没、能不能算、求解到哪了”时用它；要连接或启动后端用 comsol_start，要断开/关闭用 comsol_stop；"
-        "要看模型结构与数据集用 comsol_inspect，要列/切换/保存模型用 comsol_model。"
+        "要看模型结构与数据集用 comsol_inspect；要列/切换模型用 comsol_model，保存用 comsol_save。"
         "返回 JSON：connected、connection_state（disconnected/connected/unverified/backend_lost）、backend_reachable、"
         "models、current、busy/job/job_status/job_started、last_solve、last_error、worker（alive/current/recent_tasks）、mcp_version；"
         "按状态附带 hint（未连接提示 comsol_start；求解中提示轮询；backend_lost 说明后端已崩溃、需重启 MCP 服务再 comsol_start）。"
@@ -1012,7 +1064,7 @@ def comsol_status() -> str:
     (
         "连接或启动 COMSOL 后端 server：端口已有 server（比如 Desktop 连着的）就直接连上，否则启动一个新的 server；"
         "首次启动约 10–20 秒。"
-        "开始会话或需要换端口时用它；会话中查状态用 comsol_status，结束用 comsol_stop，打开模型用 comsol_open。"
+        "开始会话时用它；已连接时直接复用当前连接（忽略 port/cores/version）；会话中查状态用 comsol_status，结束用 comsol_stop，打开模型用 comsol_open；要换端口需先 comsol_stop 或重启 MCP 服务。"
         "cores=0 用全部物理核心；内存紧张或扫描点很多时用 2–4，导出后用 comsol_model(action='clear_data') 释放求解数据"
         "（否则 server 可能因内存不足崩溃，之后调用返回 BACKEND_LOST）。"
         "成功返回 connected/port/version/started_by_us/models；失败返回 error/error_code/hint；"
@@ -1028,6 +1080,8 @@ def comsol_start(
     ] = 0,
     version: Annotated[str, Field(description="COMSOL 版本（如 '6.4'）；留空自动发现。")] = "",
 ) -> str:
+    if not 0 <= int(port) <= 65535:
+        return _json(_error_payload(ValueError(f"port 必须在 0–65535 之间，收到 {port}。")))
     return _session_start(port, cores, version)
 
 
@@ -1182,7 +1236,7 @@ def _model_save(path: str = "", backup: bool = True, version: bool = False) -> s
             if _has_file(model):
                 target = Path(str(model.file()))
             elif version:
-                name = _safe(lambda: model.name()) or "model"
+                name = _slug(_safe(lambda: model.name()) or "model")
                 target = OUT_DIR / f"{name}.mph"
             else:
                 raise ValueError("模型尚未保存过，请提供 path；或 version=true 让工具生成路径。")
@@ -1270,10 +1324,27 @@ def _model_save(path: str = "", backup: bool = True, version: bool = False) -> s
         }
 
     try:
-        return _json(WORKER.call(job, timeout=300, operation="save"))
+        return _json(WORKER.call(job, timeout=300, operation="comsol_save"))
+    except TaskTimeout as exc:
+        # 等待超时 ≠ 保存失败：任务可能仍在 Worker 中执行，不能宣称保存失败或让调用方立即重试
+        _set(last_error=str(exc))
+        payload = _error_payload(exc)
+        payload["ok"] = None
+        payload["save_succeeded"] = None
+        payload["note"] = (
+            "等待保存结果超时，保存任务可能仍在 Worker 中执行；不要立即重试、覆盖或关闭模型。"
+            "先用 comsol_status 查看 worker.current/recent_tasks 与文件状态，再决定下一步。"
+        )
+        return _json(payload)
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json(_error_payload(exc))
+        payload = _error_payload(exc)
+        if "error_code" not in payload:
+            payload["error_code"] = "SAVE_FAILED"
+            payload["hint"] = _save_hint("SAVE_FAILED")
+        payload["ok"] = False
+        payload["save_succeeded"] = False
+        return _json(payload)
 
 
 @_tool(
@@ -1285,7 +1356,7 @@ def _model_save(path: str = "", backup: bool = True, version: bool = False) -> s
         "找结果数据集用 comsol_datasets（本工具返回的 datasets 字段同它）；"
         "查某节点可设置哪些属性用 comsol_properties，离线建模速查用 comsol_help。"
         "不修改模型，也不查询后端连接或任务状态（用 comsol_status）；模型未打开时返回 error。"
-        "返回 JSON：name/tag/version/file/parameters/components/studies/solutions/datasets/results/exports。"
+        "返回 JSON：name/tag/version/file/parameters/components/studies/solutions/datasets/problems/results/exports。"
     ),
     read_only=True,
     idempotent=True,
@@ -1304,6 +1375,7 @@ def comsol_inspect() -> str:
             "studies": [],
             "solutions": _safe(model.solutions) or [],
             "datasets": _dataset_summary(j),
+            "problems": _safe(model.problems) or [],
             "results": [],
             "exports": [],
         }
@@ -1443,7 +1515,7 @@ def comsol_datasets() -> str:
         return {"datasets": _dataset_summary(model.java)}
 
     try:
-        return _json(WORKER.call(job, timeout=60, operation="datasets"))
+        return _json(WORKER.call(job, timeout=60, operation="comsol_datasets"))
     except Exception as exc:
         return _json(_error_payload(exc))
 
@@ -1509,7 +1581,11 @@ def _ensure_component(j, component: str = "", dimension: int = 3) -> str:
 def _ensure_geometry(j, component: str, geometry: str = "", dimension: int = 3) -> str:
     comp = j.modelNode(component)
     tags = _tags(comp.geom())
-    if geometry and geometry in tags:
+    if geometry:
+        if geometry in tags:
+            return geometry
+        # 明确指定了不存在的几何：按指定 tag 创建，而不是静默用第一个
+        comp.geom().create(geometry, int(dimension or 3))
         return geometry
     if tags:
         return tags[0]
@@ -1531,6 +1607,8 @@ def _set_geometry_props(feat, properties: dict | None) -> list[str]:
     for key in ("input", "input2"):
         if key in props:
             values = props.pop(key)
+            if isinstance(values, str) or not isinstance(values, (list, tuple)):
+                values = [values]
             feat.selection(key).set([str(v) for v in values])
             changed.append(key)
     changed.extend(_set_props(feat, props))
@@ -1547,9 +1625,9 @@ def _set_geometry_props(feat, properties: dict | None) -> list[str]:
         "命名选区用 comsol_selection，物理场用 comsol_physics，材料用 comsol_material，网格用 comsol_mesh。"
         "本工具不改物理场/材料/网格/全局参数；要确认 tag 或结构用 comsol_inspect；"
         "模型没有组件或几何时 create/run 会自动创建（dimension 2 或 3）。"
-        "properties 写特征属性（如 {'size':['0.1','0.1','0.12'],'pos':['0','0','0']}；布尔运算用 input/input2 传对象 tag 列表）；"
-        "tag 省略时自动生成；delete 是破坏性操作，会移除特征。"
-        "返回 JSON（created/updated/removed/domains/boundaries 等）；出错返回 error/error_code/hint。"
+        "properties 写特征属性（如 {'size':['0.1','0.1','0.12'],'pos':['0','0','0']}；布尔运算用 input/input2 传对象 tag 列表或单个 tag）；"
+        "tag 省略时自动生成；update 需要 properties；delete 是破坏性操作，会移除特征。"
+        "返回 JSON（updated 带 properties_set）；出错返回 error/error_code/hint。"
     ),
     destructive=True,
 )
@@ -1565,7 +1643,7 @@ def comsol_geometry(
         dict | None,
         Field(description="特征属性字典，键为 COMSOL 属性名（如 size、pos、r、h、input、input2），值为字符串/数字/列表。"),
     ] = None,
-    dimension: Annotated[int, Field(description="自动创建组件/几何时的空间维度 2 或 3；0=使用已有组件。")] = 0,
+    dimension: Annotated[int, Field(description="自动创建组件/几何时的空间维度 1、2 或 3；0=使用已有组件（若需新建则按 3）。")] = 0,
 ) -> str:
     def job():
         model = _need_model()
@@ -1617,6 +1695,8 @@ def comsol_geometry(
         if action_lower in ("update", "set"):
             if not tag:
                 raise ValueError("update 需要 tag。")
+            if not properties:
+                raise ValueError("update 需要 properties（要修改的属性字典）。")
             feat = g.feature(tag)
             changed = _set_geometry_props(feat, properties)
             return {"updated": tag, "properties_set": changed}
@@ -1657,7 +1737,7 @@ def _selection_job(
     entities: list[int] | None = None,
     condition: str = "",
 ) -> dict[str, Any]:
-    """命名选择（Box/Ball/Explicit）的实现；由 comsol_geometry 的选择 action 调用（在 worker 线程内）。"""
+    """命名选择（Box/Ball/Explicit）的实现；由 comsol_selection 调用（在 worker 线程内）。"""
     model = _need_model()
     j = model.java
     ctag = component or _first_component(j)
@@ -1686,23 +1766,40 @@ def _selection_job(
     if action_lower != "create":
         raise ValueError(f"未知选择 action：{action}，可用：list/create/remove")
 
-    sel_tag = tag or f"sel_{len(_tags(comp.selection())) + 1}"
+    type_map = {"box": "Box", "ball": "Ball", "explicit": "Explicit"}
+    sel_type = type_map.get(str(selection_type or "Box").strip().lower())
+    if not sel_type:
+        raise ValueError(f"不支持的 selection_type：{selection_type}，可用：Box/Ball/Explicit")
+    if box is not None and len(box) not in (4, 6):
+        raise ValueError(f"Box 选择 box 需要 4 个数（2D）或 6 个数（3D），收到 {len(box)} 个。")
+    cond = (condition or "").strip().lower()
+    if cond not in ("", "intersects", "inside"):
+        raise ValueError(f"未知 condition：{condition}，可用：intersects/inside")
+    if sel_type == "Box" and not box:
+        raise ValueError("Box 选择需要 box 坐标。")
+    if sel_type == "Ball" and (not center or len(center) < 2):
+        raise ValueError("Ball 选择需要 center（[x,y] 或 [x,y,z]）。")
+    if sel_type == "Explicit" and not entities:
+        raise ValueError("Explicit 选择需要 entities。")
 
+    sel_tag = tag or f"sel_{len(_tags(comp.selection())) + 1}"
     geom_tag = _tags(comp.geom())[0] if _tags(comp.geom()) else ""
     gdim = _geometry_dim(j, ctag, geom_tag) if geom_tag else 3
     dim = int(entity_dim) if entity_dim else gdim
+    if dim < 1 or dim > gdim:
+        raise ValueError(
+            f"entity_dim={entity_dim} 不适用于 {gdim}D 几何；可选 1..{gdim}，0=自动取几何维度 {gdim}。"
+        )
     # 域选择用 intersects（避免边界重合判定失败），面/边用 inside（避免误选相邻实体）
-    cond = condition or ("intersects" if dim >= gdim else "inside")
+    cond = cond or ("intersects" if dim >= gdim else "inside")
 
-    sel = comp.selection().create(sel_tag, selection_type)
+    sel = comp.selection().create(sel_tag, sel_type)
     try:
         sel.set("entitydim", _jint(dim))
     except Exception:
         pass
 
-    if selection_type == "Box":
-        if not box:
-            raise ValueError("Box 选择需要 box 坐标。")
+    if sel_type == "Box":
         coords = list(box)
         if len(coords) == 4:
             coords = coords + [-0.01, 0.01]
@@ -1710,17 +1807,13 @@ def _selection_job(
         for name, value in zip(names, coords):
             sel.set(name, float(value))
         sel.set("condition", cond)
-    elif selection_type == "Ball":
-        if not center or len(center) < 2:
-            raise ValueError("Ball 选择需要 center。")
+    elif sel_type == "Ball":
         sel.set("posx", float(center[0]))
         sel.set("posy", float(center[1]))
         sel.set("posz", float(center[2]) if len(center) > 2 else 0.0)
         sel.set("r", float(radius or 0.01))
         sel.set("condition", cond)
-    elif selection_type == "Explicit":
-        if not entities:
-            raise ValueError("Explicit 选择需要 entities。")
+    else:  # Explicit
         # COMSOL 6.4：Explicit 选择没有 entitydim 属性，要先 geom(tag, 维度)，再用 sel.set(Java int[]) 写入实体
         if geom_tag:
             try:
@@ -1730,12 +1823,10 @@ def _selection_job(
         import jpype
 
         sel.set(jpype.JArray(jpype.JInt)([int(x) for x in entities]))
-    else:
-        raise ValueError(f"不支持的 selection_type：{selection_type}")
 
     return {
         "selection": sel_tag,
-        "type": selection_type,
+        "type": sel_type,
         "entity_dim": dim,
         "entities": _safe(lambda: [int(x) for x in sel.entities()]),
     }
@@ -1746,10 +1837,11 @@ def _selection_job(
     "命名选择",
     (
         "管理命名选择（COMSOL 的 Box / Ball / Explicit Selection）：action=list 列出选择及其实体，create 新建，remove 删除。"
-        "用坐标框、球或实体编号圈出域/面/边并命名，之后在 comsol_physics（named_selection 参数）、comsol_material 或 "
-        "comsol_mesh 中按 tag 引用；边界条件没生效时可先 action='list' 看选择是否为空。"
+        "用坐标框、球或实体编号圈出域/面/边并命名，之后在 comsol_physics（named_selection 参数）或 comsol_material"
+        "（named_selection 参数）中按 tag 引用；边界条件没生效时可先 action='list' 看选择是否为空。"
         "selection_type=Box 用 box=[xmin,xmax,ymin,ymax]（2D 可只给 4 个数，3D 给 6 个），Ball 用 center+radius，Explicit 用 entities=[编号]；"
-        "entity_dim：3=域、2=面（3D 边界）、1=边、0=自动取几何维度（Explicit 选择按它指定实体层，如 2D 边界传 1）；"
+        "entity_dim 是 COMSOL 实体维度（随几何维度变化）：2D 域=2、边界=1；3D 域=3、面=2、边=1；0=自动取几何维度"
+        "（Explicit 按它指定实体层，如 2D 边界传 1）；"
         "condition 留空自动（域用 intersects，面/边用 inside），需要完全包含时传 inside；tag 省略时自动生成 sel_<N>；"
         "remove 是破坏性操作。返回 JSON（selections / selection / entities / removed）；出错返回 error/error_code/hint。"
     ),
@@ -1761,7 +1853,10 @@ def comsol_selection(
     tag: Annotated[str, Field(description="选择 tag：create 省略自动生成 sel_<N>；remove 必填。")] = "",
     selection_type: Annotated[str, Field(description="create 的选择类型：Box（默认）/Ball/Explicit。")] = "Box",
     entity_dim: Annotated[
-        int, Field(description="选择实体维度：3=域、2=面（3D 边界）、1=边、0=自动取几何维度。")
+        int,
+        Field(
+            description="选择实体维度（COMSOL 实体维度，随几何维度变化）：2D 域=2、边界=1；3D 域=3、面=2、边=1；0=自动取几何维度。"
+        ),
     ] = 0,
     box: Annotated[
         list[float] | None,
@@ -1804,8 +1899,9 @@ def comsol_selection(
         "用它配置物理场；几何与命名选择用 comsol_geometry，材料物性用 comsol_material，网格用 comsol_mesh，求解用 comsol_solve。"
         "各特征有哪些属性、默认值和单位，先查 comsol_properties(kind='physics_feature', physics=..., feature=...) 或 comsol_help(topic=...)（离线速查）；selection 与 named_selection 二选一，"
         "都留空则沿用特征默认选择。"
-        "update_feature 只改传了的字段；remove_* 是破坏性操作会删除特征/接口；dimension 0 按几何自动推断。"
-        "返回 JSON（interfaces/created/updated/removed 等）；出错返回 error/error_code/hint。"
+        "update_feature 只改传了的字段（properties/selection/named_selection 至少给一个）；remove_* 是破坏性操作会删除特征/接口；"
+        "dimension 是 COMSOL 实体维度：点=0、1D 域=1、2D 边界=1、2D 域=2、3D 面=2、3D 域=3；留空按几何自动推断（gdim-1，1D 为 1；1D 点特征与域特征请显式传 dimension）。"
+        "返回 JSON（physics/interface/feature/selection/properties_set/removed 等）；出错返回 error/error_code/hint。"
     ),
     destructive=True,
 )
@@ -1830,7 +1926,12 @@ def comsol_physics(
         dict | None,
         Field(description="特征属性字典，键为 COMSOL 属性名，值可带单位，如 {'T0':'373.15[K]'}、{'q0':'1e4[W/m^2]'}。"),
     ] = None,
-    dimension: Annotated[int, Field(description="特征维度：3D 边界=2、2D 边界=1、域=几何维度；0=按几何自动推断。")] = 0,
+    dimension: Annotated[
+        int | None,
+        Field(
+            description="特征维度（COMSOL 实体维度）：点=0、1D 域=1、2D 边界=1、2D 域=2、3D 面=2、3D 域=3；留空=按几何自动推断（gdim-1，1D 为 1）。"
+        ),
+    ] = None,
 ) -> str:
     def job():
         model = _need_model()
@@ -1892,7 +1993,11 @@ def comsol_physics(
             if not geoms:
                 raise RuntimeError("组件没有几何，先用 comsol_geometry 创建。")
             gdim = _geometry_dim(j, ctag, geoms[0])
-            dim = int(dimension) if dimension else max(1, gdim - 1)
+            dim = int(dimension) if dimension is not None else max(1, gdim - 1)
+            if dim < 0 or dim > gdim:
+                raise ValueError(
+                    f"dimension={dimension} 不适用于 {gdim}D 几何；可用 0..{gdim}。"
+                )
             ftag = tag or f"{feature_type.lower()[:8]}_{len(_tags(p.feature())) + 1}"
             feat = p.create(ftag, feature_type, int(dim))
             if named_selection:
@@ -1911,6 +2016,8 @@ def comsol_physics(
         if action_lower in ("update_feature", "set_feature"):
             if not tag:
                 raise ValueError("update_feature 需要 tag。")
+            if properties is None and selection is None and not named_selection:
+                raise ValueError("update_feature 需要 properties、selection 或 named_selection 至少一个。")
             feat = p.feature(tag)
             if named_selection:
                 feat.selection().named(named_selection)
@@ -2144,7 +2251,11 @@ def _diagnose_model(model, requested_type: str = "", include_results: bool = Fal
         raise ValueError(
             f"未知 physics_type：{requested_type}，可用：{sorted(known)} 或 general"
         )
-    inferred = requested_type or _infer_physics_type(facts)
+    inferred = (
+        _infer_physics_type(facts)
+        if requested_type in ("", "general")
+        else requested_type
+    )
     sections: dict[str, dict[str, Any]] = {
         name: {"issues": [], "warnings": []}
         for name in ("geometry", "materials", "physics", "boundaries", "mesh", "study", "results")
@@ -2209,14 +2320,20 @@ def _diagnose_model(model, requested_type: str = "", include_results: bool = Fal
                     "用 comsol_material action=list 或 comsol_inspect 确认。",
                 )
         if not any(m.get("domains") for m in facts["materials"]):
-            add("materials", "warnings", "material_selection_empty", "材料没有选择域。")
+            add(
+                "materials",
+                "warnings",
+                "material_selection_empty",
+                "材料没有选择域。",
+                "用 comsol_material action=update tag=... selection=[域编号]（或 named_selection）绑定域。",
+            )
 
     # 物理场
     if not facts["physics"]:
         add("physics", "issues", "missing_physics", "没有物理场接口。", "用 comsol_physics add_interface。")
     else:
         kinds = [_physics_kind(p["type"]) for p in facts["physics"]]
-        if requested_type and requested_type not in kinds:
+        if requested_type and requested_type != "general" and requested_type not in kinds:
             add(
                 "physics",
                 "issues",
@@ -2467,7 +2584,8 @@ def _diagnose_model(model, requested_type: str = "", include_results: bool = Fal
         "comsol_physics / comsol_material / comsol_mesh / comsol_study，改完可再诊断。"
         "不替代 comsol_inspect（后者给完整结构与数据集清单）；也不求解（用 comsol_solve）。"
         "physics_type 留空自动识别，也可指定 heat_transfer/solid_mechanics/fluid_flow/electrostatics/"
-        "electric_currents/darcy_flow/magnetic_fields；include_results=true 会试算该物理场的标准结果表达式（需要已有解）。"
+        "electric_currents/darcy_flow/magnetic_fields 或 general（不要求特定类型，按实际物理场检查）；"
+        "include_results=true 会试算该物理场的标准结果表达式（需要已有解）。"
         "不修改模型，返回 JSON；出错返回 error/error_code/hint。"
     ),
     read_only=True,
@@ -2476,7 +2594,7 @@ def _diagnose_model(model, requested_type: str = "", include_results: bool = Fal
 def comsol_diagnose(
     physics_type: Annotated[
         str,
-        Field(description="物理场类别；留空自动识别。可选 heat_transfer/solid_mechanics/fluid_flow/electrostatics/electric_currents/darcy_flow/magnetic_fields。"),
+        Field(description="物理场类别；留空自动识别。可选 heat_transfer/solid_mechanics/fluid_flow/electrostatics/electric_currents/darcy_flow/magnetic_fields，或 general（不要求特定类型）。"),
     ] = "",
     include_results: Annotated[
         bool, Field(description="true 时试算该物理场的标准结果表达式并报告非有限值；需要模型已求解。")
@@ -2484,10 +2602,10 @@ def comsol_diagnose(
 ) -> str:
     def job():
         model = _need_model()
-        return _diagnose_model(model, physics_type, include_results)
+        return _diagnose_model(model, (physics_type or "").strip().lower(), include_results)
 
     try:
-        return _json(WORKER.call(job, timeout=300, operation="diagnose"))
+        return _json(WORKER.call(job, timeout=300, operation="comsol_diagnose"))
     except Exception as exc:
         _set(last_error=str(exc))
         return _json(_error_payload(exc))
@@ -2574,9 +2692,10 @@ HELP_TOPICS: dict[str, str] = {
         "材料 def：relpermittivity、electricconductivity。"
     ),
     "selection": (
-        "Box: box=[xmin,xmax,ymin,ymax,zmin,zmax], entity_dim 3=域/2=面/1=边。"
-        "Ball: center=[x,y,z], radius。Explicit: entities=[编号]。"
-        "绑定到物理场：comsol_physics 的 named_selection 参数。"
+        "Box: box=[xmin,xmax,ymin,ymax,zmin,zmax]；2D 可只给 4 个数。"
+        "entity_dim 是 COMSOL 实体维度，随几何维度变化：2D 域=2、边界=1；3D 域=3、面=2、边=1；0=自动取几何维度。"
+        "Ball: center=[x,y,z], radius。Explicit: entities=[编号]（2D 边界传 entity_dim=1）。"
+        "绑定到物理场：comsol_physics 的 named_selection 参数；绑定到材料：comsol_material 的 named_selection 参数。"
     ),
     "mesh": (
         "全局尺寸：comsol_mesh action=size level=1..9（1 最细、5 正常、9 最粗），"
@@ -2601,12 +2720,12 @@ HELP_TOPICS: dict[str, str] = {
         "Frequency study 用 properties={'plist':'f0'}（不是 freq）。1D 网格必须加 Edge 特征（selection=[1,2], entity_dim=1），"
         "否则单元数为 0。1D 线图用 comsol_plot(expression='abs(V)', dataset='dset2')，x 轴自动用 x。"
         "S11 变量是 tl.S11 / tl.S11dB（裸 S11 未定义）；画 S11-vs-d2 时 Global 图设 xdata='expr'、xdataexpr='d2'。"
-        "Smith 图：result().create('pg_smith','SmithGroup')，子特征 ReflectionGraph，expr='tl.S11'，data='dset2'。"
+        "Smith 图（用 comsol_python）：result().create('pg_smith','SmithGroup')，子特征 ReflectionGraph，expr='tl.S11'，data='dset2'。"
     ),
     "study": (
         "用 comsol_study 建研究：action=create study_type=Stationary/Transient/"
         "Eigenfrequency/Frequency，properties 写 step 属性（瞬态 tlist='range(0,1,10)'，"
-        "频域 freq='range(1,1,10)'）。action=add_step 给已有研究加步骤，"
+        "频域 plist='range(1,1,10)'）。action=add_step 给已有研究加步骤，"
         "action=set 改属性，action=remove 删除。求解统一用 comsol_solve。"
     ),
     "sweep": (
@@ -2621,8 +2740,9 @@ HELP_TOPICS: dict[str, str] = {
         "打开别人的 .mph 后 has_data=false 表示求解数据已被清除：先 comsol_solve 重算。"
         "求解会保留每个扫描点的数据，解/扫描点很多时内存会涨：导出完用 "
         "comsol_model(action='clear_data', scope='solutions') 释放（保留设置、研究、图组、数据集节点，"
-        "重算即可恢复）。COMSOL server 崩溃（常见于内存不足）后所有工具返回 BACKEND_LOST，"
-        "重启 MCP 服务再 comsol_start；内存 16GB 以下建议 comsol_start(cores=2~4) 并少留解。"
+        "重算即可恢复）。COMSOL server 崩溃（常见于内存不足）后需要 Worker 的工具都返回 BACKEND_LOST"
+        "（comsol_status、comsol_help 等只读/离线工具仍可用），重启 MCP 服务再 comsol_start；"
+        "内存 16GB 以下建议 comsol_start(cores=2~4) 并少留解。"
     ),
 }
 
@@ -2648,6 +2768,7 @@ def comsol_help(
         Field(description="速查主题：geometry/heat/solid/flow/electrostatics/selection/mesh/transmission_line/study/sweep/datasets；不在列表则返回全部主题。"),
     ] = "geometry",
 ) -> str:
+    _touch()
     key = topic.lower().strip()
     if key in HELP_TOPICS:
         return _json({"topic": key, "cheatsheet": HELP_TOPICS[key]})
@@ -2685,7 +2806,7 @@ def comsol_properties(
         return _properties_job(kind, component, physics, tag, feature, group)
 
     try:
-        return _json(WORKER.call(job, timeout=120, operation="properties"))
+        return _json(WORKER.call(job, timeout=120, operation="comsol_properties"))
     except Exception as exc:
         return _json(_error_payload(exc))
 
@@ -2694,18 +2815,21 @@ def comsol_properties(
     "comsol_material",
     "材料与物性",
     (
-        "管理当前模型的材料：action=list 列出材料和当前物性，create 新建材料，update 改属性，remove 删除。"
-        "用它给域定义材料物性；几何用 comsol_geometry，物理场用 comsol_physics，不确定物性属性名时先查 "
+        "管理当前模型的材料：action=list 列出材料和当前物性（含作用域 selection），create 新建材料，update 改属性或作用域，remove 删除。"
+        "用它给域定义材料物性并绑定到域（selection 域编号或 named_selection 命名选择；都不给时沿用 COMSOL 默认域选择）；"
+        "几何用 comsol_geometry，物理场用 comsol_physics，不确定物性属性名时先查 "
         "comsol_properties(kind='material', tag=...)。"
         "create 可用 preset（copper/aluminum/steel/silicon/water/air）填默认物性，或用 properties 自定义"
         "（thermalconductivity、density、heatcapacity、youngsmodulus、poissonsratio、electricconductivity、"
         "relpermittivity、dynamicviscosity 等，值可带单位如 '400[W/(m*K)]'）；preset 与 properties 同时给时 properties 覆盖 preset。"
-        "remove 是破坏性操作，会删除材料及其物性。返回 JSON（materials/created/updated/removed 等）；出错返回 error/error_code/hint。"
+        "update 需要 properties、selection 或 named_selection 至少一个；selection 与 named_selection 二选一（命名选择须已存在）。"
+        "remove 是破坏性操作，会删除材料及其物性。"
+        "返回 JSON（materials/material/selection/properties_set/removed 等）；出错返回 error/error_code/hint。"
     ),
     destructive=True,
 )
 def comsol_material(
-    action: Annotated[str, Field(description="list 列出材料（默认）| create 新建 | update 改属性 | remove 删除。")] = "list",
+    action: Annotated[str, Field(description="list 列出材料（默认）| create 新建 | update 改属性或作用域 | remove 删除。")] = "list",
     component: Annotated[str, Field(description="组件 tag；留空=第一个组件。")] = "",
     tag: Annotated[str, Field(description="材料 tag；create 省略自动生成，update/remove 必填。")] = "",
     preset: Annotated[
@@ -2715,6 +2839,14 @@ def comsol_material(
         dict | None,
         Field(description="物性属性字典，键为 COMSOL 物性名（如 thermalconductivity、density），值可带单位。"),
     ] = None,
+    selection: Annotated[
+        list[int] | None,
+        Field(description="材料作用的域编号列表（如 [1] 或 [1,2]）；与 named_selection 二选一，都不给则沿用 COMSOL 默认域选择。"),
+    ] = None,
+    named_selection: Annotated[
+        str,
+        Field(description="命名选择 tag（由 comsol_selection(action='create') 生成）；与 selection 二选一。"),
+    ] = "",
 ) -> str:
     def job():
         model = _need_model()
@@ -2728,27 +2860,34 @@ def comsol_material(
             for mtag in _tags(comp.material()):
                 m = comp.material(mtag)
                 props = {}
-                for key in (
-                    "thermalconductivity",
-                    "density",
-                    "heatcapacity",
-                    "youngsmodulus",
-                    "poissonsratio",
-                    "electricconductivity",
-                    "relpermittivity",
-                    "dynamicviscosity",
-                ):
+                for key in _MATERIAL_KEYS:
                     value = _safe(
                         lambda key=key, m=m: _material_value(m.propertyGroup("def"), key)
                     )
                     if value not in (None, "", "0.0"):
                         props[key] = value
-                out.append({"tag": mtag, "label": _label(m), "properties": props})
+                out.append(
+                    {
+                        "tag": mtag,
+                        "label": _label(m),
+                        "properties": props,
+                        "domains": _safe(lambda m=m: [int(x) for x in m.selection().entities()]),
+                    }
+                )
             return {
                 "component": ctag,
                 "materials": out,
                 "presets": sorted(MATERIAL_PRESETS),
             }
+
+        def check_scope() -> None:
+            if selection is not None and named_selection:
+                raise ValueError("selection 与 named_selection 只能传一个（二选一）。")
+            if named_selection and named_selection not in _tags(comp.selection()):
+                raise ValueError(
+                    f"找不到命名选择 {named_selection}，现有：{_tags(comp.selection())}。"
+                    "先用 comsol_selection(action='create') 创建，或检查 component。"
+                )
 
         if action_lower == "create":
             values = dict(MATERIAL_PRESETS.get(preset.lower(), {}))
@@ -2757,21 +2896,28 @@ def comsol_material(
             values.update(properties or {})
             if not values:
                 raise ValueError("create 需要 preset 或 properties。")
+            check_scope()
             mtag = tag or f"mat{len(_tags(comp.material())) + 1}"
             mat = comp.material().create(mtag, "Common")
             changed = _set_props(mat.propertyGroup("def"), values)
+            scope = _bind_domains(mat, selection, named_selection)
             return {
                 "material": mtag,
                 "preset": preset or None,
                 "properties_set": changed,
+                "selection": scope,
             }
 
         if action_lower == "update":
             if not tag:
                 raise ValueError("update 需要 tag。")
+            if properties is None and selection is None and not named_selection:
+                raise ValueError("update 需要 properties、selection 或 named_selection 至少一个。")
+            check_scope()
             mat = comp.material(tag)
-            changed = _set_props(mat.propertyGroup("def"), properties)
-            return {"material": tag, "properties_set": changed}
+            changed = _set_props(mat.propertyGroup("def"), properties or {})
+            scope = _bind_domains(mat, selection, named_selection)
+            return {"material": tag, "properties_set": changed, "selection": scope}
 
         if action_lower in ("remove", "delete"):
             if not tag:
@@ -2785,6 +2931,17 @@ def comsol_material(
         return _json(WORKER.call(job, timeout=300))
     except Exception as exc:
         return _json(_error_payload(exc))
+
+
+def _bind_domains(node, selection: list[int] | None, named_selection: str) -> list[int] | None:
+    """把材料等节点绑定到域：优先命名选择，其次域编号列表；都不给则不动。"""
+    if named_selection:
+        node.selection().named(named_selection)
+    elif selection is not None:
+        node.selection().set([int(x) for x in selection])
+    else:
+        return None
+    return _safe(lambda: [int(x) for x in node.selection().entities()])
 
 
 def _node_value(node, key: str) -> Any:
@@ -2817,13 +2974,12 @@ def _properties_job(
     feature: str = "",
     group: str = "def",
 ) -> dict[str, Any]:
-    """节点属性目录（worker 线程内）：返回可设置属性、当前值与允许值；由 comsol_help 的 kind 模式调用。"""
+    """节点属性目录（worker 线程内）：返回可设置属性、当前值与允许值；由 comsol_properties 调用。"""
     kind_lower = (kind or "physics_feature").strip().lower()
     model = _need_model()
     j = model.java
     ctag = component or _first_component(j)
     comp = j.modelNode(ctag)
-    kind_lower = kind.lower()
     context: dict[str, Any] = {}
 
     if kind_lower == "physics_feature":
@@ -2906,7 +3062,7 @@ def _sweep_job(
     parameters: list[str] | None = None,
     values: list[str] | None = None,
 ) -> dict[str, Any]:
-    """参数扫描（添加/列出/删除 Parametric 特征）；由 comsol_study 的 sweep_* action 调用（在 worker 线程内）。"""
+    """参数扫描（添加/列出/删除 Parametric 特征）；由 comsol_sweep 调用（在 worker 线程内）。"""
     model = _need_model()
     j = model.java
     action_lower = action.lower()
@@ -3036,7 +3192,7 @@ def comsol_save(
         "查看模型结构/数据集用 comsol_inspect，结束连接用 comsol_stop。"
         "use 的 name 传模型名或 tag；rename/remove/clear_data 的 name 省略时作用于当前模型；remove 只卸载内存中的模型"
         "（未保存改动会丢失），移除当前模型后自动切到剩余第一个；clear_data 的 scope 可选 solutions（求解数据，默认）、"
-        "plots（绘图数据）、mesh（网格）、all；清除后求值返回 NO_SOLUTION_DATA，重新 comsol_solve 可恢复，不删除研究/图组/数据集节点。"
+        "plots（绘图数据）、mesh（网格）、all（全部，solutions+plots+mesh）；清除后求值返回 NO_SOLUTION_DATA，重新 comsol_solve 可恢复，不删除研究/图组/数据集节点。"
         "返回 JSON（models/current/renamed/removed/solutions_cleared/datasets 等）；出错返回 error/error_code/hint。"
     ),
     destructive=True,
@@ -3050,7 +3206,7 @@ def comsol_model(
     ] = "",
     new_name: Annotated[str, Field(description="rename 的新显示名（rename 必填）。")] = "",
     scope: Annotated[
-        str, Field(description="clear_data 的范围：solutions 求解数据（默认）| plots 绘图数据 | mesh 网格 | all 三者。")
+        str, Field(description="clear_data 的范围：solutions 求解数据（默认）| plots 绘图数据 | mesh 网格 | all 全部（solutions+plots+mesh）。")
     ] = "solutions",
 ) -> str:
     key = (action or "list").strip().lower()
@@ -3189,7 +3345,8 @@ def _clear_model_data(target, scope: str = "solutions") -> dict[str, Any]:
         "定义尺寸/频率等符号量或求解前改参数时用它；几何、物理场、材料本体用各自工具，参数化扫描用 "
         "comsol_sweep。"
         "值可以是带单位的 COMSOL 表达式（如 '200[A]'、'1.5[mm]'、'sqrt(2)*50[ohm]'），设置后引用这些参数的"
-        "几何/物理场会按新值更新；evaluate=true 时把每个参数换算成 SI 数值返回。"
+        "物理场/材料会按新值更新，几何和网格需再 comsol_geometry(action='run') / comsol_mesh(action='build') 才重建；"
+        "evaluate=true 时把每个参数换算成 SI 数值返回。"
         "返回 JSON：{parameters, changed}；设置失败返回 error/error_code/hint。"
     ),
 )
@@ -3244,6 +3401,18 @@ def _to_java_value(value: Any) -> str:
 # --------------------------------------------------------------------------
 
 
+_MESH_OP_TYPES = {
+    "FreeTri",
+    "FreeQuad",
+    "FreeTet",
+    "FreeHex",
+    "Map",
+    "Sweep",
+    "Edge",
+    "BndLayer",
+}
+
+
 def _mesh_stats(m) -> dict[str, Any]:
     def as_int(fn):
         value = _safe(fn)
@@ -3295,8 +3464,8 @@ def _mesh_feature_list(m) -> list[dict[str, Any]]:
         "update 改属性/选择，remove 删除，stats 只看统计与质量。"
         "求解前用它建网格；几何/物理场/研究分别用 comsol_geometry/comsol_physics/comsol_study，"
         "模型缺什么可先跑 comsol_diagnose。"
-        "size 用 level 1–9（1 最细、5 正常、9 最粗）或 properties 自定义 hmax/hmin/hgrad/hcurve；add 的 feature_type 可用 "
-        "FreeTri/FreeQuad/Map/Sweep/BndLayer/BndLayerProp/Size/Distribution/Refine/Import。局部细化：add feature_type=Size + "
+        "size 用 level 1–9（1 最细、5 正常、9 最粗）或 properties 自定义 hmax/hmin/hgrad/hcurve（新建模型首次 size 会自动建默认 Size 特征）；add 的 feature_type 可用 "
+        "FreeTri/FreeQuad/FreeTet/Map/Sweep/Edge/BndLayer/BndLayerProp/Size/Distribution/Refine/Import/CornerRefinement 等（也接受 COMSOL 其他网格特征类型）。局部细化：add feature_type=Size + "
         "selection + entity_dim；边界层：先 add BndLayer，再 add BndLayerProp 且 parent=BndLayer 的 tag；Sweep 源面传 "
         "selection_name='sourceface'、entity_dim=2（3D），层数用 parent=swe 的 Distribution 设 numelem；Size/Distribution 自动排到网格操作之前。"
         "没有网格时会自动创建 mesh1；remove 是破坏性操作；build 会重新剖分并覆盖现有网格。"
@@ -3315,7 +3484,9 @@ def comsol_mesh(
     tag: Annotated[str, Field(description="网格特征 tag：add 省略时自动生成；update/remove 必填。")] = "",
     feature_type: Annotated[
         str,
-        Field(description="add 的网格特征类型：FreeTri/FreeQuad/Map/Sweep/BndLayer/BndLayerProp/Size/Distribution/Refine/Import。"),
+        Field(
+            description="add 的网格特征类型，如 FreeTri/FreeQuad/FreeTet/Map/Sweep/Edge/BndLayer/BndLayerProp/Size/Distribution/Refine/Import/CornerRefinement（也接受 COMSOL 其他类型）。"
+        ),
     ] = "",
     properties: Annotated[
         dict | None,
@@ -3339,6 +3510,20 @@ def comsol_mesh(
         geom_tag = _tags(comp.geom())[0] if _tags(comp.geom()) else "geom1"
         level_value = int(level or size or 0)
 
+        def ensure_default_mesh_op() -> None:
+            """全新网格序列在修改 size 前先建默认网格操作，否则 COMSOL 会跳过自动建 FreeTri/FreeTet，build 出 0 单元。"""
+            present = {
+                str(_safe(lambda t=t: m.feature(t).getType()))
+                for t in _tags(m.feature())
+            }
+            if present & _MESH_OP_TYPES:
+                return
+            gdim = _geometry_dim(j, ctag, geom_tag) if _tags(comp.geom()) else 3
+            if gdim == 2:
+                m.create("ftri1", "FreeTri")
+            elif gdim == 3:
+                m.create("ftet1", "FreeTet")
+
         if action_lower == "list":
             return {
                 "component": ctag,
@@ -3351,9 +3536,9 @@ def comsol_mesh(
             return {"component": ctag, "mesh": mtag, "stats": _mesh_stats(m)}
 
         if action_lower == "size":
-            feats = _tags(m.feature())
-            if "size" not in feats:
-                raise RuntimeError("找不到默认尺寸特征 size，先 build 一次。")
+            if "size" not in _tags(m.feature()):
+                raise RuntimeError("找不到默认尺寸特征 size，先 comsol_mesh(action='build') 建立网格序列。")
+            # 这里只改尺寸，不创建网格操作节点（避免抢先用 FreeTri/FreeTet）；build 时再按需补默认操作
             feat = m.feature("size")
             if level_value:
                 feat.set("hauto", _jint(level_value))
@@ -3394,10 +3579,9 @@ def comsol_mesh(
             moved = False
             if not parent and ftype in ("Size", "Distribution", "CornerRefinement"):
                 try:
-                    grid_types = {"FreeTri", "FreeQuad", "FreeTet", "FreeHex", "Map", "Sweep", "BndLayer"}
                     idx = len(_tags(m.feature()))
                     for i, t in enumerate(_tags(m.feature())):
-                        if str(m.feature(t).getType()) in grid_types:
+                        if str(m.feature(t).getType()) in _MESH_OP_TYPES:
                             idx = i
                             break
                     m.feature().move(new_tag, idx)
@@ -3416,6 +3600,8 @@ def comsol_mesh(
         if action_lower == "update":
             if not tag:
                 raise ValueError("update 需要 tag。")
+            if properties is None and selection is None:
+                raise ValueError("update 需要 properties 或 selection 至少一个。")
             feat = m.feature(parent).feature(tag) if parent else m.feature(tag)
             if selection is not None:
                 dim = int(entity_dim) if entity_dim else 0
@@ -3445,6 +3631,7 @@ def comsol_mesh(
         if action_lower == "build":
             if level_value:
                 m.autoMeshSize(level_value)
+            ensure_default_mesh_op()
             t0 = time.time()
             m.run()
             return {
@@ -3548,7 +3735,7 @@ def _study_info(j, tag: str) -> dict[str, Any]:
         "用它定义求解类型与步骤属性，创建后用 comsol_solve 求解；参数扫描用 comsol_sweep，网格用 comsol_mesh，"
         "几何/物理场用各自工具。步骤可设属性先用 comsol_properties(kind='study_step', tag=<study>, feature=<step>) 查。"
         "create 的 properties 写步骤属性（瞬态 {'tlist':'range(0,1,10)'}，频域 {'plist':'range(0.9,0.002,1.1)'}），"
-        "step 可指定步骤 tag（默认 stat/time/eig/freq）；set 不带 step 改研究本身；remove 是破坏性操作。"
+        "step 可指定步骤 tag（默认 stat/time/eig/freq）；set 不带 step 改研究本身（需要 properties）；remove 是破坏性操作。"
         "返回 JSON（studies/created/step/properties_set 等）；出错返回 error/error_code/hint。"
     ),
     destructive=True,
@@ -3597,41 +3784,55 @@ def comsol_study(
                 "study": _study_info(j, tag),
             }
 
+        def resolve_study() -> str:
+            if study:
+                return study
+            studies = _tags(j.study())
+            if not studies:
+                raise ValueError("还没有研究，先 comsol_study(action='create')。")
+            return studies[0]
+
         if action_lower == "add_step":
-            if not study:
-                raise ValueError("add_step 需要 study。")
+            target_study = resolve_study()
             step_type = _resolve_step_type(study_type)
             step_tag = step or _study_step(step_type)
-            if step_tag in _tags(j.study(study).feature()):
-                raise ValueError(f"研究 {study} 已有步骤 {step_tag}。")
-            feat = j.study(study).create(step_tag, step_type)
+            if step_tag in _tags(j.study(target_study).feature()):
+                raise ValueError(f"研究 {target_study} 已有步骤 {step_tag}。")
+            feat = j.study(target_study).create(step_tag, step_type)
             _set_props(feat, properties)
-            return {"study": study, "step": step_tag, "step_type": step_type}
+            return {
+                "study": target_study,
+                "study_label": _label(j.study(target_study)),
+                "step": step_tag,
+                "step_type": step_type,
+            }
 
         if action_lower in ("set", "update"):
-            if not study:
-                raise ValueError("set 需要 study。")
-            node = j.study(study).feature(step) if step else j.study(study)
+            target_study = resolve_study()
+            if not properties:
+                raise ValueError("set 需要 properties（要修改的研究/步骤属性字典）。")
+            node = j.study(target_study).feature(step) if step else j.study(target_study)
             _set_props(node, properties)
             return {
-                "study": study,
+                "study": target_study,
+                "study_label": _label(j.study(target_study)),
                 "step": step or None,
                 "properties_set": list(properties or {}),
-                "study_info": _study_info(j, study),
+                "study_info": _study_info(j, target_study),
             }
 
         if action_lower in ("remove", "delete"):
-            if not study:
-                raise ValueError("remove 需要 study。")
-            j.study().remove(study)
-            return {"removed": study}
+            target_study = resolve_study()
+            label = _label(j.study(target_study))
+            j.study().remove(target_study)
+            return {"removed": target_study, "study_label": label}
 
         raise ValueError(
             f"未知 action：{action}，可用：list/create/add_step/set/remove"
         )
 
     try:
-        return _json(WORKER.call(job, timeout=300, operation="study"))
+        return _json(WORKER.call(job, timeout=300, operation="comsol_study"))
     except Exception as exc:
         _set(last_error=str(exc))
         return _json(_error_payload(exc))
@@ -3667,7 +3868,7 @@ def comsol_sweep(
         return _sweep_job(action, study, parameters, values)
 
     try:
-        return _json(WORKER.call(job, timeout=300, operation="sweep"))
+        return _json(WORKER.call(job, timeout=300, operation="comsol_sweep"))
     except Exception as exc:
         return _json(_error_payload(exc))
 
@@ -3681,7 +3882,7 @@ def comsol_sweep(
         "取结果，dataset 用返回的 datasets 里的 tag，或先 comsol_datasets 查。"
         "默认前台阻塞到完成，返回 study/elapsed_s/solutions_count/datasets（tag、label、solution、has_data）与 hint；"
         "background=true 立即返回 job_id 转后台，之后用 comsol_status 轮询 job_status 与 last_solve；"
-        "后台求解期间只有 comsol_status 可用，其他工具快速返回 MODEL_BUSY。"
+        "后台求解期间只有 comsol_status 与离线的 comsol_help 可用，其他需要 COMSOL 的工具快速返回 MODEL_BUSY。"
         "求解会为每个扫描点保存解数据（内存随之增长，内存不足会使 COMSOL server 崩溃并返回 BACKEND_LOST；"
         "导出后可用 comsol_model(action='clear_data') 释放，之后可重算恢复）；失败返回 error/error_code/hint，后台失败见 last_solve.error。"
     ),
@@ -3729,7 +3930,9 @@ def comsol_solve(
 
     try:
         if not background:
-            return _json(WORKER.call(run_solve, timeout=7200, operation="solve", solve_id=job_id))
+            return _json(
+            WORKER.call(run_solve, timeout=7200, operation="comsol_solve", solve_id=job_id)
+        )
         task_id = WORKER.submit(run_solve, operation="solve", solve_id=job_id)
         return _json(
             {
@@ -3778,9 +3981,39 @@ def _results_eval(expression: str = "", unit: str = "", dataset: str = "") -> st
         }
 
     try:
-        return _json(WORKER.call(job, timeout=300, operation="eval"))
+        return _json(WORKER.call(job, timeout=300, operation="comsol_eval"))
     except Exception as exc:
         return _json(_error_payload(exc))
+
+
+def _resolve_dataset_tag(j, dataset: str) -> str:
+    """把数据集 tag 或 label 规范成 COMSOL 结果节点用的 tag（comsol_plot 用）。"""
+    dsets = _dataset_summary(j)
+    tags = [d["tag"] for d in dsets]
+    if dataset in tags:
+        return dataset
+    labels = {d["label"]: d["tag"] for d in dsets if d.get("label")}
+    if dataset in labels:
+        return labels[dataset]
+    raise ValueError(f"未知数据集 {dataset}，可用 tag：{tags}；label：{sorted(labels)}")
+
+
+def _plot_dataset_missing(model, summary: list[dict[str, Any]], dataset_tag: str) -> bool:
+    """判断目标数据集是否确定没有可绘制的求解数据。
+
+    has_data 是三态：True=有数据，False=确定无数据，None=无法确认（如外部/派生数据集）。
+    None 不在这里拦截，交给 COMSOL 尝试，避免误杀非求解器数据集。
+    """
+    solutions = _safe(model.solutions) or []
+    if dataset_tag:
+        entry = next((d for d in summary if d["tag"] == dataset_tag), None)
+        if entry is not None and entry.get("has_data") is False:
+            return True
+        # 关联了求解器的数据集在模型还没解时确定无数据；solution 为空的外部/派生数据集放行
+        return bool((entry is None or entry.get("solution")) and not solutions)
+    if not solutions:
+        return not any(d.get("solution") is None for d in summary)
+    return bool(summary) and all(d.get("has_data") is False for d in summary)
 
 
 def _results_plot(
@@ -3795,6 +4028,10 @@ def _results_plot(
     def job():
         model = _need_model()
         j = model.java
+        dataset_tag = _resolve_dataset_tag(j, dataset) if dataset else ""
+        summary = _dataset_summary(j)
+        if _plot_dataset_missing(model, summary, dataset_tag):
+            raise NoSolutionData(dataset_tag, expression)
         dim = _model_dim(j)
         plot_type = "PlotGroup3D" if dim == 3 else ("PlotGroup1D" if dim == 1 else "PlotGroup2D")
         pg_tag = "pg_mcp"
@@ -3827,8 +4064,8 @@ def _results_plot(
                         line.selection().set(list(range(1, domains + 1)))
                 else:
                     raise RuntimeError("1D 模型没有几何。")
-            if dataset:
-                pg.set("data", dataset)
+            if dataset_tag:
+                pg.set("data", dataset_tag)
             pg.run()
             curves = _safe(lambda: int(line.getInt("linecount")))
         else:
@@ -3836,8 +4073,8 @@ def _results_plot(
             surf.set("expr", expression)
             if unit:
                 surf.set("unit", unit)
-            if dataset:
-                pg.set("data", dataset)
+            if dataset_tag:
+                pg.set("data", dataset_tag)
             pg.run()
 
         target = _resolve(file) if file else OUT_DIR / f"plot_{_slug(expression)}.png"
@@ -3856,7 +4093,7 @@ def _results_plot(
             "unit": unit or None,
             "dimension": dim,
             "curves": curves,
-            "dataset": dataset or None,
+            "dataset": dataset_tag or None,
             "plot_group": pg_tag,
             "image": str(target),
             "exists": target.exists(),
@@ -3864,8 +4101,10 @@ def _results_plot(
         }
 
     try:
-        return _json(WORKER.call(job, timeout=600))
+        return _json(WORKER.call(job, timeout=600, operation="comsol_plot"))
     except Exception as exc:
+        if "has not been computed" in str(exc).lower():
+            exc = NoSolutionData(dataset, expression)
         return _json(_error_payload(exc))
 
 
@@ -4081,7 +4320,7 @@ def _results_report(
         }
 
     try:
-        return _json(WORKER.call(job, timeout=600, operation="report"))
+        return _json(WORKER.call(job, timeout=600, operation="comsol_report"))
     except Exception as exc:
         return _json(_error_payload(exc))
 
@@ -4225,8 +4464,9 @@ def comsol_export(
         "把表达式的求解结果画成图并导出 PNG：按模型维度自动创建 1D 线图或 2D/3D 表面图。"
         "要看场分布、曲线或做报告插图时用它；只要数值用 comsol_eval，要数据表用 comsol_export，要整份 Markdown 报告用 comsol_report。"
         "expression 如 'T'、'abs(V)'；unit 如 'degC'；title 为图标题；1D 模型的 x 轴用 x 坐标，参数化扫描传 dataset"
-        "（tag 或 label）可叠多条曲线；dataset 留空用默认数据集，未求解或被清除返回 NO_SOLUTION_DATA。"
-        "file 为空写到 out/ 自动命名，同名文件会被覆盖；会在模型里创建/覆盖临时绘图组 pg_mcp（不改动你的其他图组）。"
+        "（tag 或 label）可叠多条曲线；dataset 留空用默认数据集，未求解或被清除返回 NO_SOLUTION_DATA（带 error_code/hint/dataset）。"
+        "file 为空写到 out/ 自动命名，同名文件会被覆盖；会在模型里创建/覆盖绘图组 pg_mcp 与导出节点 img_mcp"
+        "（保留在结果树中直到下次覆盖，不改动你的其他图组）。"
         "返回 JSON：expression/unit/dimension/curves/dataset/plot_group/image/exists/size_bytes；出错返回 error/error_code/hint。"
     ),
     destructive=True,
@@ -4262,7 +4502,7 @@ def comsol_plot(
         "出错返回 error/error_code/hint。"
     ),
     destructive=True,
-    idempotent=True,
+    idempotent=False,
 )
 def comsol_report(
     expressions: Annotated[
@@ -4290,12 +4530,13 @@ def comsol_report(
         "现有工具的 action/参数覆盖不到某个操作时用它；能用专门工具时优先用专门工具（comsol_geometry、comsol_physics、comsol_selection、"
         "comsol_mesh、comsol_study、comsol_eval、comsol_export 等），它们带参数校验与结构化错误。"
         "可用变量：model（MPh Model）、java（COMSOL 模型 Java 对象，如 java.modelNode('comp1').physics('ht')）、client、"
-        "mph、np、json、Path、BASE；代码在 worker 线程执行，与模型共用同一 JVM 和当前模型。"
-        "任意代码拥有完全权限：可以修改/删除模型、写文件、长时间运行；出错返回 error 与 traceback；"
+        "mph、np、jpype、json、Path、BASE；代码在 worker 线程执行，与模型共用同一 JVM 和当前模型。"
+        "任意代码拥有完全权限（受信任环境的高级逃生口，不是沙箱）：可以修改/删除模型、写文件、访问网络、长时间运行；出错返回 error 与 traceback；"
         "没有打开模型时 java 为 None，先用 comsol_open。"
         "返回 JSON：{result: 序列化后的返回值}（不返回 print 输出）。"
     ),
     destructive=True,
+    open_world=True,
 )
 def comsol_python(
     code: Annotated[
@@ -4317,6 +4558,12 @@ def comsol_python(
             "Path": Path,
             "BASE": BASE,
         }
+        try:
+            import jpype
+
+            env["jpype"] = jpype
+        except Exception:
+            pass
         tree = ast.parse(code)
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -4324,16 +4571,23 @@ def comsol_python(
         exec(compile(tree, "<comsol_python>", "exec"), env)  # noqa: S102
         if last is not None:
             value = eval(compile(last, "<comsol_python>", "eval"), env)
-            return {"result": _serialize(value)}
-        return {"result": None}
+            result = {"result": _serialize(value)}
+        else:
+            result = {"result": None}
+        # 模型可能被用户代码改过：刷新状态失败不影响已成功的执行，但把缓存标记为未知
+        try:
+            _refresh_state()
+        except Exception as exc:
+            _set(connection_state="unverified", disconnected_reason=str(exc))
+        return result
 
     try:
-        result = WORKER.call(job, timeout=3600)
-        WORKER.call(_refresh_state, timeout=60)
-        return _json(result)
+        return _json(WORKER.call(job, timeout=3600, operation="comsol_python"))
     except Exception as exc:
         _set(last_error=str(exc))
-        return _json({"error": str(exc), "traceback": traceback.format_exc()})
+        payload = _error_payload(exc)
+        payload["traceback"] = traceback.format_exc()
+        return _json(payload)
 
 
 def _serialize(value: Any) -> Any:
@@ -4470,6 +4724,7 @@ def _desktop_screenshot(file: str = "") -> str:
 def comsol_desktop(
     open_file: Annotated[str, Field(description="启动后要打开的 .mph 路径；留空只连接 server。")] = "",
 ) -> str:
+    _touch()
     return _desktop_launch(open_file)
 
 
@@ -4483,11 +4738,12 @@ def comsol_desktop(
         "file 为空时写到 out/desktop_<时间>.png；返回 JSON：window、image、width、height、was_minimized；出错返回 error。"
     ),
     destructive=False,
-    idempotent=True,
+    idempotent=False,
 )
 def comsol_screenshot(
     file: Annotated[str, Field(description="PNG 输出路径；留空写到 out/desktop_<时间>.png。")] = "",
 ) -> str:
+    _touch()
     return _desktop_screenshot(file)
 
 

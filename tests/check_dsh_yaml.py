@@ -15,6 +15,9 @@ JsLoader.add_multi_constructor(
     "!", lambda loader, suffix, node: f"<js:{node.value}>"
 )
 
+if len(sys.argv) < 2:
+    sys.exit("usage: python tests/check_dsh_yaml.py <cordis.patch.yml>（需要 PyYAML，见 pyproject 的 dev 依赖）")
+
 path = sys.argv[1]
 with open(path, encoding="utf-8") as fh:
     data = yaml.load(fh, Loader=JsLoader)

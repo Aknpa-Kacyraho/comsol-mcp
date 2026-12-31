@@ -144,7 +144,7 @@ Java 调用**永久阻塞**时线程仍然 alive，只能从 `worker.current.ela
 | `CLIENT_DISCONNECTED` | 缓存断线且 ping 失败 | 明确要求重启 MCP；同进程不能重建 Client |
 | `WORKER_FATAL` | Worker 线程退出 | 后续调用立即失败；重启 MCP |
 | `BACKEND_LOST` | 后台探测连续 2 次连不上 COMSOL server 端口（崩溃/被杀） | 状态 `connection_state="backend_lost"`；在途调用最多再等 0.5 秒即报错，后续调用不再排队；重启 MCP 再 `comsol_start` |
-| `NO_SOLUTION_DATA` | 数据集没有求解数据（未求解或数据被清除） | `comsol_eval` / `comsol_export` 返回 `error_code` 与 `hint`（含 `dataset`）；先 `comsol_solve` 或 `comsol_datasets` 查看 |
+| `NO_SOLUTION_DATA` | 数据集没有求解数据（未求解或数据被清除） | `comsol_eval` / `comsol_export` / `comsol_plot` 返回 `error_code` 与 `hint`（含 `dataset`）；先 `comsol_solve` 或 `comsol_datasets` 查看 |
 | `stopped` | 手动 `comsol_stop` | 本进程不能再连；重启 MCP |
 | `connected=false` | `CLIENT.models()` 抛异常 | 保留旧缓存并记录 `disconnected_reason`；可能是临时异常，`comsol_start` 会先 ping 再决定 |
 
@@ -172,11 +172,11 @@ backend-watch 线程（默认每 2 s，COMSOL_MCP_BACKEND_CHECK 可调）
 
 ### 释放内存（`clear_data`）
 
-`comsol_model(action="clear_data", scope="solutions")` 对每个 solver 调 `clearSolutionData()`；`scope=plots` 调 `result().clearStoredPlotData()`；`mesh` 调各 `mesh().clearMesh()`；`all` 依次执行。返回 `solutions_cleared` 等计数和 `datasets`（`has_data` 全部为 false）。研究、图组、数据集节点、参数全部保留，重新 `comsol_solve` 即可恢复。
+`comsol_model(action="clear_data", scope="solutions")` 对每个 solver 调 `clearSolutionData()`；`scope=plots` 调 `result().clearStoredPlotData()`；`mesh` 调各 `mesh().clearMesh()`；`all` 依次执行三者。返回 `solutions_cleared` 等计数和 `datasets`（仅清除解数据后 `has_data` 变为 false；`scope=plots`/`mesh` 时解数据仍在，`has_data` 保持 true）。研究、图组、数据集节点、参数全部保留，重新 `comsol_solve` 即可恢复。
 
 ## 6. 空闲退出
 
-默认 30 分钟（`COMSOL_MCP_IDLE_TIMEOUT`，0 表示禁用）。退出条件：
+默认 30 分钟（`COMSOL_MCP_IDLE_TIMEOUT`，0 表示禁用）。任何工具调用——包括只读的 `comsol_status`、`comsol_help`、`comsol_screenshot` 和桌面工具——都会刷新 `LAST_ACTIVITY`；因此客户端持续轮询 `comsol_status` 会续租 MCP 进程（这是有意契约：有调用方在等待/观察时不退出）。退出条件：
 
 ```text
 IDLE_TIMEOUT > 0
@@ -230,3 +230,39 @@ $env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
 | `BACKEND_LOST` | `connection_state=backend_lost`、`backend_reachable=false` | 重启 comsol MCP 服务再 `comsol_start`；查 `hs_err_pid*.log`、减小 `cores`、用 `clear_data` 释放内存 |
 | `NO_SOLUTION_DATA` | `comsol_datasets` 的 `has_data` | `comsol_solve` 重算；交付模型的数据集节点可能只是空壳 |
 | 进程突然消失 | `logs/comsol-mcp.log` | 检查是否被空闲退出或崩溃 |
+
+## 工具注解矩阵（0.8.1）
+
+多 action 工具只要有任一 action 会修改/删除/覆盖状态就保守标 `destructiveHint=true`；`idempotentHint=true` 仅表示“相同调用重复执行得到相同有效状态”（只读工具、覆盖同名文件的 export/plot、重复 stop）；`comsol_report`/`comsol_screenshot` 默认文件名带时间戳，每次产生新文件，因此不标幂等；`comsol_python` 是任意代码执行逃生口，`openWorldHint=true`（可访问网络/文件系统）。
+
+| 工具 | readOnly | destructive | idempotent | openWorld |
+|---|---|---|---|---|
+| `comsol_status` | ✓ | — | ✓ | — |
+| `comsol_start` | — | — | — | — |
+| `comsol_stop` | — | ✓ | ✓ | — |
+| `comsol_inspect` | ✓ | — | ✓ | — |
+| `comsol_datasets` | ✓ | — | ✓ | — |
+| `comsol_geometry` | — | ✓ | — | — |
+| `comsol_selection` | — | ✓ | — | — |
+| `comsol_physics` | — | ✓ | — | — |
+| `comsol_diagnose` | ✓ | — | ✓ | — |
+| `comsol_help` | ✓ | — | ✓ | — |
+| `comsol_properties` | ✓ | — | ✓ | — |
+| `comsol_material` | — | ✓ | — | — |
+| `comsol_open` | — | — | — | — |
+| `comsol_save` | — | ✓ | — | — |
+| `comsol_model` | — | ✓ | — | — |
+| `comsol_params` | — | — | — | — |
+| `comsol_mesh` | — | ✓ | — | — |
+| `comsol_study` | — | ✓ | — | — |
+| `comsol_sweep` | — | ✓ | — | — |
+| `comsol_solve` | — | — | — | — |
+| `comsol_eval` | ✓ | — | ✓ | — |
+| `comsol_export` | — | ✓ | ✓ | — |
+| `comsol_plot` | — | ✓ | ✓ | — |
+| `comsol_report` | — | ✓ | — | — |
+| `comsol_python` | — | ✓ | — | ✓ |
+| `comsol_desktop` | — | — | — | — |
+| `comsol_screenshot` | — | — | — | — |
+
+注解只是给客户端的提示，不代替权限或运行时安全控制；`comsol_python` 不是沙箱。

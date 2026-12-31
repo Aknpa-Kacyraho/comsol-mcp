@@ -72,6 +72,18 @@ class ToolSurface(unittest.TestCase):
             missing = [key for key, value in props.items() if not value.get("description")]
             self.assertEqual(missing, [], name)
 
+    def test_annotation_and_schema_refinements(self):
+        self.assertFalse(self.by_name["comsol_report"]["annotations"]["idempotentHint"])
+        self.assertFalse(self.by_name["comsol_screenshot"]["annotations"]["idempotentHint"])
+        self.assertTrue(self.by_name["comsol_python"]["annotations"]["openWorldHint"])
+        material = self.by_name["comsol_material"]["inputSchema"]["properties"]
+        for key in ("selection", "named_selection"):
+            self.assertIn(key, material)
+        self.assertNotIn("保存模型用 comsol_model", self.by_name["comsol_status"]["description"])
+        dimension = self.by_name["comsol_physics"]["inputSchema"]["properties"]["dimension"]
+        self.assertIsNone(dimension.get("default"))
+        self.assertIn("点=0", dimension["description"])
+
 
 class Routing(unittest.TestCase):
     def test_status_returns_state(self):
