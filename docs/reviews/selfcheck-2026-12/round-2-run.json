@@ -1,0 +1,752 @@
+{
+  "schema_version": 1,
+  "run_id": "ARL-4a928e9c-c81a-4d31-9ce2-f98475d0ea0e",
+  "started_at": "2026-12-31T11:18:17.924Z",
+  "finished_at": "2026-12-31T11:19:43.438Z",
+  "packet_chars": 7649,
+  "tagged_packet_chars": 7760,
+  "packet_sha256": "2e06c81f6d3c01b430482c7d2170a6ade633e7ea359f1d86ca0932691904b52d",
+  "tagged_packet_sha256": "d8225ec4026a44e7437a77bdb67ddbdc001fbe78a7fb04647bcd019c6b3a54f8",
+  "url": "https://chatgpt.com/c/6b36367e-2994-83ec-bfc5-ddd2bface3c7",
+  "exchange_key": "a0a56771-9ceb-4bff-802f-03aab6eccf65",
+  "selector": "[data-final-response]",
+  "state_history": [
+    {
+      "t": 1798715903401,
+      "state": "FIXED_CONVERSATION_VERIFIED",
+      "conversation_id": "6b36367e-2994-83ec-bfc5-ddd2bface3c7",
+      "conversation_url": "https://chatgpt.com/c/6b36367e-2994-83ec-bfc5-ddd2bface3c7",
+      "turns": 1,
+      "finals": 1,
+      "userH4": 1
+    },
+    {
+      "t": 1798715905864,
+      "state": "PACKET_VERIFIED",
+      "packet_chars": 7760,
+      "readback_chars": 7880,
+      "lines": 93
+    },
+    {
+      "t": 1798715909346,
+      "state": "USER_MESSAGE_CONFIRMED",
+      "exchange_key": "a0a56771-9ceb-4bff-802f-03aab6eccf65",
+      "user_text_len": 7636,
+      "send_method": "enter",
+      "send_attempt_count": 1
+    },
+    {
+      "t": 1798715909367,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 115,
+      "exchange_text_len": 7636,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715910397,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 310,
+      "exchange_text_len": 7831,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715911437,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 454,
+      "exchange_text_len": 7975,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715912919,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 625,
+      "exchange_text_len": 8146,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715913442,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 756,
+      "exchange_text_len": 8280,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715914468,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 931,
+      "exchange_text_len": 8453,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715915522,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 1146,
+      "exchange_text_len": 8667,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715916561,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 1288,
+      "exchange_text_len": 8809,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715917603,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 1428,
+      "exchange_text_len": 8949,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715918690,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 1568,
+      "exchange_text_len": 9089,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715919736,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 1696,
+      "exchange_text_len": 9217,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715920772,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 1891,
+      "exchange_text_len": 9412,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715921816,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2059,
+      "exchange_text_len": 9580,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715922857,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2219,
+      "exchange_text_len": 9740,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715923896,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2382,
+      "exchange_text_len": 9907,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715924939,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2499,
+      "exchange_text_len": 10020,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715925981,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2704,
+      "exchange_text_len": 10225,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715926512,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2751,
+      "exchange_text_len": 10272,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715927538,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 2930,
+      "exchange_text_len": 10451,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715928580,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3102,
+      "exchange_text_len": 10623,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715929623,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3231,
+      "exchange_text_len": 10752,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715930668,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3391,
+      "exchange_text_len": 10912,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715931197,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3402,
+      "exchange_text_len": 10923,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715931712,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3615,
+      "exchange_text_len": 11136,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715932756,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3759,
+      "exchange_text_len": 11284,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715933300,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3770,
+      "exchange_text_len": 11291,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715933812,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3942,
+      "exchange_text_len": 11463,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715934346,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 3952,
+      "exchange_text_len": 11473,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715935384,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 4133,
+      "exchange_text_len": 11654,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715936416,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 4253,
+      "exchange_text_len": 11774,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715937457,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 4277,
+      "exchange_text_len": 11798,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715938497,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 4280,
+      "exchange_text_len": 11801,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715941587,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 4997,
+      "exchange_text_len": 12518,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715942631,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 5263,
+      "exchange_text_len": 12784,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715943676,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 5508,
+      "exchange_text_len": 13029,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715944721,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 5684,
+      "exchange_text_len": 13205,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715945763,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 5864,
+      "exchange_text_len": 13388,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715946808,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6066,
+      "exchange_text_len": 13587,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715947862,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6233,
+      "exchange_text_len": 13754,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715948899,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6357,
+      "exchange_text_len": 13878,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715949427,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6367,
+      "exchange_text_len": 13888,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715950455,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6600,
+      "exchange_text_len": 14121,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715951512,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6792,
+      "exchange_text_len": 14314,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715952555,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 6989,
+      "exchange_text_len": 14511,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715953596,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 7153,
+      "exchange_text_len": 14674,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715954637,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 7348,
+      "exchange_text_len": 14869,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715955165,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 7358,
+      "exchange_text_len": 14885,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715956188,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 7505,
+      "exchange_text_len": 15026,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715957238,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 7665,
+      "exchange_text_len": 15186,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715958275,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 7846,
+      "exchange_text_len": 15367,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715959314,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 8016,
+      "exchange_text_len": 15538,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715960360,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 8204,
+      "exchange_text_len": 15725,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715961403,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 8378,
+      "exchange_text_len": 15900,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715962518,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 8553,
+      "exchange_text_len": 16074,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715963571,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 8716,
+      "exchange_text_len": 16237,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715964629,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 8881,
+      "exchange_text_len": 16402,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715965677,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9087,
+      "exchange_text_len": 16608,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715966720,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9234,
+      "exchange_text_len": 16755,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715967757,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9382,
+      "exchange_text_len": 16903,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715968798,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9509,
+      "exchange_text_len": 17030,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715969841,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9657,
+      "exchange_text_len": 17178,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715970372,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9667,
+      "exchange_text_len": 17188,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715970904,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9804,
+      "exchange_text_len": 17325,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715971949,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 9912,
+      "exchange_text_len": 17433,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715972988,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10064,
+      "exchange_text_len": 17585,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715973510,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10068,
+      "exchange_text_len": 17590,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715974538,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10211,
+      "exchange_text_len": 17732,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715975595,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10347,
+      "exchange_text_len": 17868,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715976630,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10498,
+      "exchange_text_len": 18023,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715977672,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10640,
+      "exchange_text_len": 18161,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715978716,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10749,
+      "exchange_text_len": 18270,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715979760,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10859,
+      "exchange_text_len": 18380,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715980280,
+      "state": "ASSISTANT_ACTIVE",
+      "stop_count": 1,
+      "final_count": 1,
+      "final_text_len": 10934,
+      "exchange_text_len": 18455,
+      "turn_state": "in_progress"
+    },
+    {
+      "t": 1798715981834,
+      "state": "FINAL_CANDIDATE",
+      "stop_count": 0,
+      "final_count": 1,
+      "final_text_len": 10934,
+      "exchange_text_len": 18455,
+      "turn_state": "complete"
+    },
+    {
+      "t": 1798715982361,
+      "state": "SETTLING",
+      "stable": 1,
+      "stop_count": 0,
+      "final_count": 1,
+      "final_text_len": 10934,
+      "exchange_text_len": 18455,
+      "turn_state": "complete"
+    },
+    {
+      "t": 1798715983417,
+      "state": "COMPLETED",
+      "response_chars": 10923,
+      "response_sha256": "6332cd4d2db9d631d9b97d0cd759a84fe8576d400d4929b1c4df4320bafefe12",
+      "stop_count": 0,
+      "final_count": 1,
+      "exchange_text_len": 18455,
+      "turn_state": "complete"
+    }
+  ],
+  "ok": true,
+  "completion_state": "COMPLETED",
+  "conversation_mode": "fixed",
+  "conversation_reused": true,
+  "conversation_url": "https://chatgpt.com/c/6b36367e-2994-83ec-bfc5-ddd2bface3c7",
+  "conversation_id": "6b36367e-2994-83ec-bfc5-ddd2bface3c7",
+  "conversation_fallback_reason": null,
+  "conversation_record_saved": true,
+  "baseline_state": {
+    "bodyLen": 167,
+    "finals": 1,
+    "hasComposer": true,
+    "turns": 1,
+    "userH4": 1
+  },
+  "new_chat_verified": false,
+  "new_chat_button": "",
+  "new_chat_state": null,
+  "packet_verified": true,
+  "send_method": "enter",
+  "send_attempt_count": 1,
+  "user_message_confirmed": true,
+  "assistant_count_before": 1,
+  "assistant_count_after": 1,
+  "response_chars": 10923,
+  "response_sha256": "6332cd4d2db9d631d9b97d0cd759a84fe8576d400d4929b1c4df4320bafefe12",
+  "error": null
+}

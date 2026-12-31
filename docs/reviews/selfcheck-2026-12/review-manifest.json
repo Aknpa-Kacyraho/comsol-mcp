@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-31T11:18:13.459Z",
+  "repo_root": "D:/Works/Codex/comsol-bridge",
+  "base_sha": "26c4bf1698d380ca49ee5565869499e9b4fea896",
+  "candidate_sha": "2db0d18abfc64f2dd4e3f0433cd7bc13fcefcc62",
+  "base_subject": "feat: 升级至 0.8.0，按实际使用拆回 27 个工具（保留 0.7.0 的注解与说明改进）",
+  "candidate_subject": "fix: 0.8.1 全面自检修复：1D 点特征、general 诊断、plot 无解、材料域绑定与结构化错误",
+  "worktree_status": [
+    "?? docs/reviews/selfcheck-2026-12/"
+  ],
+  "diff": {
+    "sha256": "aaf3c0565560866f2f3e14bc6cf507f56aa6409c1add4bee59df60f3ce1f8016",
+    "bytes": 126236,
+    "stat": ".github/workflows/lint.yml   |  12 +-\n README.md                    |  27 +-\n README.zh-CN.md              |  27 +-\n comsol_mcp/__init__.py       |   2 +-\n comsol_mcp/server.py         | 528 ++++++++++++++++++++++++++---------\n docs/MESH-GUIDE.md           |   2 +-\n docs/MODELING-CHEATSHEET.md  |   2 +-\n docs/SELF-CHECK.md           |   4 +\n docs/STABILITY.md            |  42 ++-\n docs/VALIDATION.md           |   6 +-\n pyproject.toml               |   4 +-\n tests/check_dsh_yaml.py      |   3 +\n tests/full_test.py           |   2 +-\n tests/test_tool_semantics.py | 645 +++++++++++++++++++++++++++++++++++++++++++\n tests/test_tool_surface.py   |  12 +\n 15 files changed, 1154 insertions(+), 164 deletions(-)",
+    "changed_files": [
+      ".github/workflows/lint.yml",
+      "README.md",
+      "README.zh-CN.md",
+      "comsol_mcp/__init__.py",
+      "comsol_mcp/server.py",
+      "docs/MESH-GUIDE.md",
+      "docs/MODELING-CHEATSHEET.md",
+      "docs/SELF-CHECK.md",
+      "docs/STABILITY.md",
+      "docs/VALIDATION.md",
+      "pyproject.toml",
+      "tests/check_dsh_yaml.py",
+      "tests/full_test.py",
+      "tests/test_tool_semantics.py",
+      "tests/test_tool_surface.py"
+    ]
+  },
+  "tests": [
+    {
+      "path": "C:\\Users\\q1162\\AppData\\Local\\Temp\\opencode\\comsol_test_log_081_final2.txt",
+      "bytes": 58881,
+      "sha256": "4b5209897cca4245adc2602d2b4433f04854252a50177975f1938a6a952cd7e0"
+    },
+    {
+      "path": "C:\\Users\\q1162\\AppData\\Local\\Temp\\opencode\\live_verify_081.log",
+      "bytes": 26398,
+      "sha256": "5e0d0b42e7d16a4c5e0ce64e1efcccfc8133360b39c89712d35a1780b1f36fca"
+    },
+    {
+      "path": "C:\\Users\\q1162\\AppData\\Local\\Temp\\opencode\\live_verify_round2.log",
+      "bytes": 12926,
+      "sha256": "134b4b6de470c59e39a75a229153f918c2e803b9df4913baa263b874edca841f"
+    }
+  ],
+  "packet": {
+    "path": "D:\\Works\\Codex\\comsol-bridge\\docs\\reviews\\selfcheck-2026-12\\round-2-request.md",
+    "bytes": 11481,
+    "sha256": "2e06c81f6d3c01b430482c7d2170a6ade633e7ea359f1d86ca0932691904b52d"
+  }
+}
