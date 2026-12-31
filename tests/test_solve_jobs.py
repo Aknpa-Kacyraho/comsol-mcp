@@ -48,7 +48,7 @@ class SolveJobs(unittest.TestCase):
         s._finish_job("stale", False, error="old")
         self.assertEqual(s.STATE["job"], reply["job_id"])
         self.assertEqual(json.loads(s.comsol_solve())["error_code"], "MODEL_BUSY")
-        self.assertEqual(json.loads(s.comsol_stop(False))["error_code"], "MODEL_BUSY")
+        self.assertEqual(json.loads(s.comsol_session(action="stop", stop_server=False))["error_code"], "MODEL_BUSY")
         self.release.set()
         self.wait_idle()
         self.assertEqual(s.STATE["job_status"], "completed")

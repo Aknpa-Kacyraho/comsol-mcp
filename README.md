@@ -23,37 +23,62 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **Long solves** — background solving with status polling instead of blocked tool calls.
 - **Safe saves** — timestamped `.bak-*` backups before overwriting a model.
 
-## 0.6.0 Notes
+## 0.7.0 Notes
 
-After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.6.0`. This release comes from a full 1D transmission-line matching run:
+After restarting the MCP server, call `comsol_session(action="status")` and confirm that `mcp_version` is `0.7.0`. This release reworks the tool surface following the TDQS (Tool Definition Quality Score) review: 28 tools are consolidated into 15 resource-oriented tools, each with a title, MCP behaviour annotations (`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`) and a schema description for every parameter.
 
-- **Compact solve results**: `comsol_solve` no longer returns dozens of solution names; it returns `solutions_count` plus `datasets` (`tag`, `label`, `solution`, `has_data`). Pass the `tag` directly as `dataset` to `comsol_eval` / `comsol_export` / `comsol_plot`.
-- **New tool `comsol_datasets`**: list datasets and whether they hold solution data. After opening a delivered/cleared `.mph`, `has_data=false` means the data was cleared — run `comsol_solve` first.
-- **Actionable empty-data errors**: evaluating/exporting a dataset without data returns `NO_SOLUTION_DATA` with a `hint` (including `dataset` and `expression`), instead of a raw COMSOL message.
-- **Free memory**: `comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` clears computed data while keeping the setup (parameters, studies, plot groups, dataset nodes). Re-solving restores the data. Clear once after exporting when a sweep has many points or the machine has little RAM, to avoid COMSOL server running out of memory.
-- **Fast fail on backend crash**: a background thread probes the COMSOL server port every 2 s; two consecutive failures mark `connection_state="backend_lost"`. The in-flight call returns `BACKEND_LOST` within one 0.5 s poll and later calls fail immediately with a hint to restart the MCP server, instead of hanging until the client times out. `comsol_status` adds `backend_reachable` / `backend_checked`.
-- `comsol_help(topic="datasets")` summarises datasets, clearing data and memory/crash handling; `comsol_start` documents `cores` and memory advice.
-- The probe interval is configurable via `COMSOL_MCP_BACKEND_CHECK` (seconds, `0` disables).
+### The 15 tools
 
-Offline regression tests add `tests/test_backend.py`; live COMSOL verification covers solve → datasets → evaluate → clear → re-solve → backend loss.
+| Tool | Covers |
+|---|---|
+| `comsol_session` | Session: `action="status"` / `"start"` / `"stop"` |
+| `comsol_model` | Model files and lifecycle: `list` / `open` / `new` / `use` / `save` / `rename` / `remove` / `clear_data` |
+| `comsol_inspect` | Read-only view of the current model (`section="all"`) or dataset list (`section="datasets"`) |
+| `comsol_geometry` | Geometry features and named selections: `list/create/update/delete/run` + `list_selections/create_selection/remove_selection` |
+| `comsol_material` | Materials: `list/create/update/remove` |
+| `comsol_physics` | Physics interfaces and features: `list/add_interface/add_feature/update_feature/remove_feature/remove_interface` |
+| `comsol_mesh` | Mesh: `list/build/size/add/update/remove/stats` |
+| `comsol_study` | Studies and sweeps: `list/create/add_step/set/remove` + `sweep_add/sweep_list/sweep_remove` |
+| `comsol_params` | Global parameters: read/write |
+| `comsol_solve` | Solve a study (foreground / background) |
+| `comsol_diagnose` | Pre-solve validation |
+| `comsol_results` | Post-processing: `action="eval"` / `"plot"` / `"export"` / `"report"` |
+| `comsol_help` | Reference: `topic=...` offline cheat sheets; `kind=...` live property catalog of a model node |
+| `comsol_python` | Python / COMSOL Java API escape hatch |
+| `comsol_desktop` | Desktop integration: `action="launch"` / `"screenshot"` |
 
-## 0.5.0 Notes
+### Migrating from 0.6.0
 
-After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.5.0`. `version` still reports the COMSOL version.
+| 0.6.0 | 0.7.0 |
+|---|---|
+| `comsol_status` / `comsol_start` / `comsol_stop` | `comsol_session(action="status" / "start" / "stop", ...)` |
+| `comsol_open(new=True, name=...)` / `comsol_open(path=...)` | `comsol_model(action="new"/"open", ...)` |
+| `comsol_use` / `comsol_save` | `comsol_model(action="use"/"save", ...)` |
+| `comsol_datasets` | `comsol_inspect(section="datasets")` |
+| `comsol_selection(action="create"/"list"/"remove")` | `comsol_geometry(action="create_selection"/"list_selections"/"remove_selection", ...)` |
+| `comsol_sweep(action="add"/"list"/"remove")` | `comsol_study(action="sweep_add"/"sweep_list"/"sweep_remove", ...)` |
+| `comsol_eval` / `comsol_plot` / `comsol_export` / `comsol_report` | `comsol_results(action="eval"/"plot"/"export"/"report", ...)` |
+| `comsol_properties(kind=...)` | `comsol_help(kind=..., ...)` |
+| `comsol_desktop(open_file=...)` / `comsol_screenshot(file=...)` | `comsol_desktop(action="launch"/"screenshot", ...)` |
 
-- `dataset` in `comsol_eval` and `comsol_export` accepts a dataset label or name; if a label and a name collide, the label takes precedence. Leave it empty to use the default dataset.
-- Evaluation, diagnostics, and reports compute complex-valued statistics by magnitude. Evaluation returns `statistic="magnitude"`, and the `value` of a complex scalar includes `real` and `imag`. Statistics exclude non-finite values and report their count in `nonfinite_count`; when no valid values exist, the statistic is `null`.
-- Exporting complex values writes separate real and imaginary columns. By default only the spatial coordinates matching the result shape are written; omitted axes are listed in `skipped_axes`. When explicitly requested axes cannot be aligned, the tool raises an error before opening the file.
-- Solving returns `MODEL_BUSY` while an operation is executing or queued. Wait for the current operation to finish, confirm the active model, then submit again. Background failures can be inspected via `last_solve.job_id`.
-- Consecutive saves with `version=true` within the same server: same-second name collisions automatically get `-2`, `-3`. Multiple servers should use different output paths.
+### Behaviour notes
 
-For example, first confirm the dataset containing the frequency-sweep solution, then export the complex reflection coefficient using its actual label.
+- Datasets: `comsol_solve` returns `solutions_count` and `datasets` (`tag`, `label`, `solution`, `has_data`); `comsol_results` accepts a dataset `tag` (`dset3`) or label. `has_data=false` means unsolved or cleared data; calls return `NO_SOLUTION_DATA` until you re-run `comsol_solve`.
+- Memory: `comsol_model(action="clear_data", scope="solutions|plots|mesh|all")` clears computed data while keeping the setup; clear once after exporting long sweeps. If the COMSOL server crashes (often out of memory), the state becomes `backend_lost` and calls return `BACKEND_LOST`; restart the MCP server and `comsol_session(action="start")`. Probe interval: `COMSOL_MCP_BACKEND_CHECK` (default 2 s, `0` disables).
+- Evaluation/export: complex results are summarised by magnitude (complex scalars keep `real`/`imag`) and exported as `real(...)`/`imag(...)` columns; with an empty `axis_expression` only spatial coordinates matching the result shape are written; use `freq` for a frequency sweep or the parameter name for a single-parameter sweep (SI units).
+- Background solves: `background=true` returns `job_id` immediately; poll with `comsol_session(action="status")`. While a background solve runs only `session(status)` is available; other tools return `MODEL_BUSY`.
+- Saving: `comsol_model(action="save", version=True)` writes `<name>_<timestamp>.mph` (`-2`, `-3` on same-second collisions); `backup=True` copies the old file to `.bak-<timestamp>` first and cancels the save if backup fails; failure codes include `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED`.
+- Explicit named selections: `comsol_geometry(action="create_selection", selection_type="Explicit", entity_dim=1, entities=[...])` (0.7.0 fixes Explicit selections failing on COMSOL 6.4).
+
+For example, solve, confirm the dataset, then export the complex reflection coefficient by its actual tag:
 
 ```python
-comsol_export(expression="tl.S11", dataset="dset4", axis_expression="freq", file="out/S11.csv")
+comsol_solve(study="std1")
+comsol_inspect(section="datasets")
+comsol_results(action="export", expression="tl.S11", dataset="dset3", axis_expression="freq", file="out/S11.csv")
 ```
 
-Offline regression tests can be run with `python -B -m unittest discover -s tests -p "test_*.py"`. Real-solve verification uses `python tests/smoke_test.py`.
+Offline regression tests: `python -B -m unittest discover -s tests -p "test_*.py"`. Live verification: `python tests/smoke_test.py`.
 
 ## Requirements
 
@@ -167,48 +192,37 @@ except protocol messages.
 
 ## Tools
 
+15 resource-oriented tools with disjoint purposes. Parameter semantics live in each tool's schema descriptions and MCP `annotations`.
+
 | Tool | What it does |
 |---|---|
-| `comsol_status` | Connection state, port, backend reachability, loaded models, current model, background job status |
-| `comsol_start` | Connect to an existing server or start one (default port 2036); `cores` limits solver cores (use 2–4 on low-memory machines) |
-| `comsol_stop` | Disconnect and optionally shut the server down |
-| `comsol_open` | Open a `.mph` file or create a new model |
-| `comsol_use` | Switch the active model when several are loaded |
-| `comsol_save` | Save or save-as; `version=true` writes `<name>_<timestamp>.mph`; copies a timestamped backup before writing and reports `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` instead of losing the original |
-| `comsol_inspect` | Structured model tree: parameters, geometry, physics, selections, materials, mesh, studies, results |
-| `comsol_datasets` | Dataset list: `tag`, `label`, `solution`, `has_data` (whether solution data exists or was cleared) |
-| `comsol_geometry` | Create/update/delete/build geometry features: Block, Cylinder, Sphere, Rectangle, Circle, Import, booleans |
-| `comsol_physics` | Create physics interfaces and features, bind selections, set properties |
-| `comsol_selection` | Named Box / Ball / Explicit selections, then reuse them in boundary conditions |
-| `comsol_diagnose` | Pre-solve validation: geometry, materials, physics-specific boundary checks, mesh quality, study/result state; returns `sections`, `issues`, `warnings`, `recommendations`, `next_steps` |
-| `comsol_help` | Offline cheat sheets for geometry, heat, solid, flow, electrostatics, selection, mesh, transmission line, datasets/memory |
-| `comsol_material` | Materials from built-in presets (copper/aluminum/steel/silicon/water/air) or custom properties |
-| `comsol_properties` | List settable property names and current values for physics/geometry/material/mesh/study nodes before writing `properties` |
-| `comsol_params` | Read or set global parameters (`200[A]`, `1.5[mm]`, ...) |
-| `comsol_sweep` | Add a parametric sweep (parameter names + value lists, units inferred) |
-| `comsol_mesh` | Mesh sequences: feature tree, global size levels, local `Size` refinement, FreeTri/FreeQuad/Map/Sweep, boundary layers, quality stats |
-| `comsol_study` | List/create studies and steps (Stationary/Transient/Eigenfrequency/Frequency), set step properties |
-| `comsol_solve` | Run a study, foreground or background; returns `job_id`, `solutions_count` and `datasets` (`tag`/`label`/`has_data`), tracks running/completed/failed |
-| `comsol_eval` | Evaluate an expression, return min/max/mean; returns `NO_SOLUTION_DATA` when the dataset has no computed data |
-| `comsol_plot` | Render a 1D line graph or 2D/3D surface plot of any expression and export PNG; `dataset` selects parametric solutions |
-| `comsol_report` | Generate a Markdown report (parameters, geometry, materials, mesh, validation, result stats) plus a PNG |
-| `comsol_export` | Export field values (with coordinates or a sweep axis) to CSV; `dataset` takes a dataset tag or label |
-| `comsol_model` | List, remove from memory, or rename loaded models; `action="clear_data"` clears computed data (`scope=solutions/plots/mesh/all`) while keeping the setup |
-| `comsol_python` | Execute Python against the COMSOL Java API |
-| `comsol_desktop` | Launch COMSOL Desktop and connect it to the running server |
-| `comsol_screenshot` | Capture the COMSOL window so the assistant can see the current UI |
+| `comsol_session` | Backend session: `status` (read-only: connection, backend reachability, loaded models, background job), `start` (connect or launch a server; `port`, `cores`, `version`), `stop` (disconnect and optionally stop the server; `stop_server`) |
+| `comsol_model` | Model files and memory lifecycle: `list` / `open` / `new` / `use` / `save` (backup, `version` timestamps) / `rename` / `remove` / `clear_data` (`scope=solutions/plots/mesh/all`) |
+| `comsol_inspect` | Read-only view of the current model: `section="all"` (parameters, components/geometry/physics/materials/mesh/results, studies, solution labels, datasets with `has_data`) or `section="datasets"` |
+| `comsol_geometry` | Geometry feature tree (Block/Cylinder/Sphere/Rectangle/Circle/Import/booleans: `list/create/update/delete/run`) and named selections (Box/Ball/Explicit: `list_selections/create_selection/remove_selection`) |
+| `comsol_material` | Materials: `list/create/update/remove`, presets (copper/aluminum/steel/silicon/water/air) or custom properties |
+| `comsol_physics` | Physics interfaces and features: `list/add_interface/add_feature/update_feature/remove_feature/remove_interface`, bound to entity IDs or named selections |
+| `comsol_mesh` | Mesh sequence: `list/build/size/add/update/remove/stats`, global size levels, local refinement, boundary layers, swept meshes, quality stats |
+| `comsol_study` | Studies (Stationary/Transient/Eigenfrequency/Frequency) and sweeps: `list/create/add_step/set/remove`, `sweep_add/sweep_list/sweep_remove` |
+| `comsol_params` | Read or set global parameters (`200[A]`, `1.5[mm]`, COMSOL expressions; `evaluate=true` returns SI values) |
+| `comsol_solve` | Run a study foreground or background; returns `job_id`, `solutions_count`, `datasets` (`tag`/`label`/`has_data`) |
+| `comsol_diagnose` | Pre-solve validation: geometry, materials, physics boundaries, mesh, study, results → `sections/issues/warnings/recommendations/next_steps` |
+| `comsol_results` | Result post-processing: `eval` (min/max/mean), `plot` (PNG), `export` (CSV with coordinates or sweep axis), `report` (Markdown + image) |
+| `comsol_help` | Read-only reference: `topic=...` offline cheat sheets (geometry/heat/solid/flow/electrostatics/selection/mesh/transmission_line/study/sweep/datasets); `kind=...` live property catalog for a model node |
+| `comsol_python` | Run arbitrary Python against the COMSOL Java API (escape hatch, full permissions) |
+| `comsol_desktop` | COMSOL Desktop integration: `launch` (start Desktop connected to the backend, optional `open_file`), `screenshot` (capture the window as PNG) |
 
 ## Stability and failure semantics
 
 - All COMSOL Java calls go through one worker thread. Parallel tool calls queue; they never touch the JVM from another thread.
-- Long calls return a `task_id`; a client-side wait timeout means **still running**, not failed. `comsol_status` exposes `worker.current`, `worker.pending` and the last five tasks.
-- While a solve is running, only `comsol_status` is available. Other tools fail fast with `MODEL_BUSY` instead of hanging in the queue.
-- `comsol_save` copies a timestamped backup before writing. On failure it returns `save_succeeded`, `backup_created` and `original_integrity_verified`; a `true` file-exists check does not prove the old content is intact, so keep the backup.
-- `comsol_stop` releases the client, but the JVM cannot be re-created in the same process. Restart the MCP server to reconnect.
+- Long calls return a `task_id`; a client-side wait timeout means **still running**, not failed. `comsol_session(action="status")` exposes `worker.current`, `worker.pending` and the last five tasks.
+- While a solve is running, only `comsol_session(action="status")` is available. Other tools fail fast with `MODEL_BUSY` instead of hanging in the queue.
+- `comsol_model(action="save")` copies a timestamped backup before writing. On failure it returns `save_succeeded`, `backup_created` and `original_integrity_verified`; a `true` file-exists check does not prove the old content is intact, so keep the backup.
+- `comsol_session(action="stop")` releases the client, but the JVM cannot be re-created in the same process. Restart the MCP server to reconnect.
 - A background thread probes the COMSOL server port. If the backend crashes (often out of memory) or is killed, the state becomes `backend_lost`, the in-flight call returns `BACKEND_LOST`, and later calls fail fast with a hint to restart the MCP server; model files on disk are unaffected.
 - `comsol_model(action="clear_data")` frees solution/plot/mesh data while keeping parameters, studies, plot groups and dataset nodes; re-solving restores the data.
 - The idle watchdog exits only when `busy=false` **and** the worker queue is empty, so a long foreground solve is never killed.
-- `comsol_status` also reports worker liveness, the current task, recent task results, and backend reachability.
+- `comsol_session(action="status")` also reports worker liveness, the current task, recent task results, and backend reachability.
 
 Details and troubleshooting: [docs/STABILITY.md](docs/STABILITY.md).
 
@@ -225,7 +239,7 @@ Read-only resources, no tool call needed:
 
 COMSOL supports a client–server mode where the server owns the model and Desktop is just a viewer.
 
-1. Ask the assistant to run `comsol_start`. A server starts on port 2036.
+1. Ask the assistant to run `comsol_session(action="start")`. A server starts on port 2036.
 2. Launch the client:
    ```powershell
    .\start_client.ps1
@@ -257,7 +271,7 @@ python examples\plate_with_holes.py
 
 ## Escape hatch
 
-Anything the 28 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
+Anything the 15 tools do not cover can be done through `comsol_python`, which exposes `model`, `java`, `client`, `mph`, `np`:
 
 ```python
 ht = java.modelNode('comp1').physics('ht')
@@ -290,10 +304,10 @@ Useful Java API entry points:
 
 ## Limitations
 
-- One COMSOL client per process: after `comsol_stop`, the MCP process must be restarted before connecting again (JVM limitation).
+- One COMSOL client per process: after `comsol_session(action="stop")`, the MCP process must be restarted before connecting again (JVM limitation).
 - Cancelling a running solve is not exposed by the COMSOL Java API; a long solve must finish, or the COMSOL process must be restarted.
 - Progress reporting during solve is coarse — the job is either running or finished, no percentage.
-- `comsol_screenshot` brings the COMSOL window to the foreground before capturing; it will briefly steal focus.
+- `comsol_desktop(action="screenshot")` brings the COMSOL window to the foreground before capturing; it will briefly steal focus.
 - Windows-specific helpers: screenshot, and launching Desktop. Everything else works wherever MPh works.
 
 ## Acknowledgements

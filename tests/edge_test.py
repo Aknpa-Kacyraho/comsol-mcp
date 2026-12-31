@@ -39,40 +39,40 @@ def main():
     t0 = time.time()
 
     # 未连接时的行为
-    st = call("comsol_status")
-    check("hint when disconnected", "comsol_start" in st.get("hint", ""))
+    st = call("comsol_session", action="status")
+    check("hint when disconnected", "comsol_session" in st.get("hint", ""))
 
     insp = call("comsol_inspect")
     check("inspect without connection", "error" in insp)
 
-    started = call("comsol_start", port=0, cores=2)
+    started = call("comsol_session", action="start", port=0, cores=2)
     check("started", started.get("connected") is True)
 
     # 已连接但没有模型
-    ev = call("comsol_eval", expression="T")
+    ev = call("comsol_results", action="eval", expression="T")
     check("eval without model", "error" in ev)
 
     mesh = call("comsol_mesh")
     check("mesh without model", "error" in mesh)
 
     # 新建并保存
-    call("comsol_open", new=True, name="edge")
-    saved = call("comsol_save", path="edge.mph")
+    call("comsol_model", action="new", name="edge")
+    saved = call("comsol_model", action="save", path="edge.mph")
     check("saved temp model", Path(saved.get("saved", "")).exists())
 
     # 无解时求值
-    ev2 = call("comsol_eval", expression="T")
+    ev2 = call("comsol_results", action="eval", expression="T")
     check("eval without solution", "error" in ev2, ev2.get("error", "")[:60])
 
     # 重复打开同一文件应复用
-    reopened = call("comsol_open", path="edge.mph")
+    reopened = call("comsol_model", action="open", path="edge.mph")
     check("reopen reuses model", reopened.get("reused") is True, f"tag={reopened.get('tag')}")
 
     open_models = call("comsol_model", action="list")
     check("no duplicate model", len(open_models.get("models", [])) == 1, f"{len(open_models.get('models', []))}")
 
     # 再建一个模型，然后删掉当前的
-    call("comsol_open", new=True, name="edge2")
+    call("comsol_model", action="new", name="edge2")
     models = call("comsol_model", action="list")
     check("two models", len(models.get("models", [])) == 2)
 
@@ -103,6 +103,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_stop(stop_server=True)
+            s.comsol_session(action="stop", stop_server=True)
         except Exception:
             pass

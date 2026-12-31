@@ -40,10 +40,10 @@ def call(tool: str, **kwargs):
 
 
 def wait_for_solve() -> dict:
-    """Poll comsol_status until the background solve finishes."""
+    """Poll comsol_session(action="status") until the background solve finishes."""
     deadline = time.time() + SOLVE_TIMEOUT
     while True:
-        status = call("comsol_status")
+        status = call("comsol_session", action="status")
         if not status.get("busy"):
             break
         if time.time() > deadline:
@@ -58,9 +58,9 @@ def wait_for_solve() -> dict:
 def main() -> int:
     started = False
     try:
-        call("comsol_start", port=0, cores=2)
+        call("comsol_session", action="start", port=0, cores=2)
         started = True
-        call("comsol_open", new=True, name="plate_with_holes")
+        call("comsol_model", action="new", name="plate_with_holes")
 
         # Geometry: 0.20 x 0.10 m plate, two circular holes.
         call(
@@ -104,16 +104,16 @@ def main() -> int:
 
         # Named selections make the boundary assignment independent of edge numbering.
         call(
-            "comsol_selection",
-            action="create",
+            "comsol_geometry",
+            action="create_selection",
             tag="left",
             selection_type="Box",
             entity_dim=1,
             box=[-0.001, 0.001, -0.01, 0.11],
         )
         call(
-            "comsol_selection",
-            action="create",
+            "comsol_geometry",
+            action="create_selection",
             tag="right",
             selection_type="Box",
             entity_dim=1,
@@ -147,22 +147,23 @@ def main() -> int:
         status = wait_for_solve()
         print(f"job_status: {status.get('job_status')}", flush=True)
 
-        ev = call("comsol_eval", expression="T", unit="degC")
+        ev = call("comsol_results", action="eval", expression="T", unit="degC")
         call(
-            "comsol_plot",
+            "comsol_results",
+            action="plot",
             expression="T",
             unit="degC",
             title="Plate with two holes — steady-state temperature",
             file=str(OUT / "plate_with_holes.png"),
         )
-        saved = call("comsol_save", path=str(OUT / "plate_with_holes.mph"))
+        saved = call("comsol_model", action="save", path=str(OUT / "plate_with_holes.mph"))
         print(f"saved: {saved['saved']} ({saved['size_bytes']} bytes)", flush=True)
         print(f"T range: {ev['min']:.2f} .. {ev['max']:.2f} degC", flush=True)
         return 0
     finally:
         if started:
             try:
-                call("comsol_stop", stop_server=True)
+                call("comsol_session", action="stop", stop_server=True)
             except Exception as exc:  # stop is best-effort; the process exits anyway
                 print(f"stop skipped: {exc}", flush=True)
 

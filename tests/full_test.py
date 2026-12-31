@@ -40,13 +40,13 @@ def check(label, condition, detail=""):
 def main():
     t0 = time.time()
 
-    st = call("comsol_status")
+    st = call("comsol_session", action="status")
     check("status before start", st["connected"] is False)
 
-    started = call("comsol_start", port=0, cores=2)
+    started = call("comsol_session", action="start", port=0, cores=2)
     check("started", started.get("connected") is True, f"port={started.get('port')}")
 
-    created = call("comsol_open", new=True, name="full_test")
+    created = call("comsol_model", action="new", name="full_test")
     check("new model", created.get("name") == "full_test")
 
     # --- 几何 ---
@@ -77,8 +77,8 @@ def main():
 
     # --- 选择 ---
     top = call(
-        "comsol_selection",
-        action="create",
+        "comsol_geometry",
+        action="create_selection",
         tag="box_top",
         selection_type="Box",
         entity_dim=2,
@@ -87,8 +87,8 @@ def main():
     check("box selection", len(top.get("entities") or []) == 1, f"{top.get('entities')}")
 
     ball = call(
-        "comsol_selection",
-        action="create",
+        "comsol_geometry",
+        action="create_selection",
         tag="ball_mid",
         selection_type="Ball",
         entity_dim=3,
@@ -97,7 +97,7 @@ def main():
     )
     check("ball selection", len(ball.get("entities") or []) == 1, f"{ball.get('entities')}")
 
-    sel_list = call("comsol_selection", action="list")
+    sel_list = call("comsol_geometry", action="list_selections")
     check("selections listed", len(sel_list.get("selections", [])) == 2)
 
     # --- 物理场 ---
@@ -137,14 +137,14 @@ def main():
         )
     )
     sweep = call(
-        "comsol_sweep",
-        action="add",
+        "comsol_study",
+        action="sweep_add",
         parameters=["T_top"],
         values=["350 360 370"],
     )
     check("sweep added", sweep.get("parameters") == ["T_top"], f"moved={sweep.get('moved_first')}")
 
-    sweep_list = call("comsol_sweep", action="list")
+    sweep_list = call("comsol_study", action="sweep_list")
     param_types = [
         f["type"]
         for study in sweep_list.get("studies", [])
@@ -159,14 +159,14 @@ def main():
     solved = call("comsol_solve")
     check("solved", "elapsed_s" in solved, f"{solved.get('elapsed_s')}s")
 
-    ev = call("comsol_eval", expression="T", unit="degC")
+    ev = call("comsol_results", action="eval", expression="T", unit="degC")
     check("eval", ev.get("max", 0) > ev.get("min", 0), f"{ev.get('min')}..{ev.get('max')}")
 
     # --- 结果 ---
-    plot = call("comsol_plot", expression="T", unit="degC", title="Full test")
+    plot = call("comsol_results", action="plot", expression="T", unit="degC", title="Full test")
     check("plot", plot.get("exists") is True)
 
-    export = call("comsol_export", expression="T", file="full_values.csv", unit="degC")
+    export = call("comsol_results", action="export", expression="T", file="full_values.csv", unit="degC")
     check("export rows", export.get("rows", 0) > 0)
     check("export columns", "x" in (export.get("columns") or []), f"{export.get('columns')}")
 
@@ -177,7 +177,7 @@ def main():
     renamed = call("comsol_model", action="rename", name="full_test", new_name="full_test_renamed")
     check("model rename", renamed.get("renamed") == "full_test_renamed")
 
-    saved = call("comsol_save", path="full_test.mph")
+    saved = call("comsol_model", action="save", path="full_test.mph")
     check("save", Path(saved.get("saved", "")).exists())
 
     inspect = call("comsol_inspect")
@@ -188,7 +188,7 @@ def main():
     help_text = call("comsol_help", topic="heat")
     check("help", "TemperatureBoundary" in help_text.get("cheatsheet", ""))
 
-    missing = call("comsol_open", path="no_such_model.mph")
+    missing = call("comsol_model", action="open", path="no_such_model.mph")
     check("missing file error", "error" in missing)
 
     bad_action = call("comsol_geometry", action="nonsense")
@@ -207,6 +207,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_stop(stop_server=True)
+            s.comsol_session(action="stop", stop_server=True)
         except Exception:
             pass

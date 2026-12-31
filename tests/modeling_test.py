@@ -37,8 +37,8 @@ def check(label, condition, detail=""):
 def main():
     t0 = time.time()
 
-    call("comsol_start", port=0, cores=2)
-    call("comsol_open", new=True, name="modeling_test")
+    call("comsol_session", action="start", port=0, cores=2)
+    call("comsol_model", action="new", name="modeling_test")
 
     geo = call(
         "comsol_geometry",
@@ -57,8 +57,8 @@ def main():
     check("geometry listed", len(listed.get("geometries", [])) == 1)
 
     top = call(
-        "comsol_selection",
-        action="create",
+        "comsol_geometry",
+        action="create_selection",
         tag="box_top",
         selection_type="Box",
         entity_dim=2,
@@ -67,8 +67,8 @@ def main():
     check("top selection", len(top.get("entities") or []) == 1, f"{top.get('entities')}")
 
     bottom = call(
-        "comsol_selection",
-        action="create",
+        "comsol_geometry",
+        action="create_selection",
         tag="box_bottom",
         selection_type="Box",
         entity_dim=2,
@@ -128,7 +128,7 @@ def main():
     solved = call("comsol_solve")
     check("solved", "elapsed_s" in solved, f"{solved.get('elapsed_s')}s")
 
-    ev = call("comsol_eval", expression="T", unit="degC")
+    ev = call("comsol_results", action="eval", expression="T", unit="degC")
     check("temperature gradient", ev.get("max", 0) > ev.get("min", 0), f"{ev.get('min')}..{ev.get('max')}")
 
     print(f"\nfinished in {time.time()-t0:.1f}s")
@@ -144,6 +144,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_stop(stop_server=True)
+            s.comsol_session(action="stop", stop_server=True)
         except Exception:
             pass

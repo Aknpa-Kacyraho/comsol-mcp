@@ -182,7 +182,7 @@ comsol_mesh(action="build")
 
 实测：全局 950 单元，边 1 局部细化后 1957 单元，边界附近明显变密。
 
-想按坐标找边/面，先用 `comsol_selection` 建 Box 选择，再把选择绑到 Size 上
+想按坐标找边/面，先用 `comsol_geometry(action="create_selection")` 建 Box 选择，再把选择绑到 Size 上
 （Size 的 selection 目前支持编号；命名选择需要用 `comsol_python` 绑定）。
 
 ### 案例：矩形中心圆加密
@@ -194,7 +194,7 @@ comsol_mesh(action="build")
 3. 用 Box 选择圆心域，给它单独加 Size：
 
 ```
-comsol_selection(action="create", tag="sel_core", selection_type="Box",
+comsol_geometry(action="create_selection", tag="sel_core", selection_type="Box",
                  entity_dim=2, box=[0.04, 0.06, 0.04, 0.06])
 comsol_mesh(action="add", feature_type="Size", tag="size_core",
             selection=[2], entity_dim=2,
@@ -285,7 +285,7 @@ comsol_mesh(action="stats")
 工具层面就是循环：
 
 ```
-comsol_mesh(action="size", level=8) → comsol_mesh(action="build") → comsol_solve() → comsol_eval("T")
+comsol_mesh(action="size", level=8) → comsol_mesh(action="build") → comsol_solve() → comsol_results(action="eval", expression="T")
 ... 换 level 6/5/4 重复
 ```
 

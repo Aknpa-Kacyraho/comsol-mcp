@@ -148,14 +148,14 @@ def test_pure_logic():
 
 def test_comsol():
     print("\n== COMSOL lifecycle ==")
-    st = call("comsol_status")
+    st = call("comsol_session", action="status")
     check("status before start", st["connected"] is False)
     check("worker visible in status", "worker" in st)
 
-    started = call("comsol_start", port=0, cores=2)
+    started = call("comsol_session", action="start", port=0, cores=2)
     check("server started", started.get("connected") is True, f"port={started.get('port')}")
 
-    created = call("comsol_open", new=True, name="stability")
+    created = call("comsol_model", action="new", name="stability")
     check("model created", created.get("name") == "stability")
 
     geo = call(
@@ -228,10 +228,10 @@ def test_comsol():
     check("job id returned", bool(job_id), str(job_id))
 
     deadline = time.time() + 120
-    status = call("comsol_status")
+    status = call("comsol_session", action="status")
     while status.get("busy") and time.time() < deadline:
         time.sleep(1.0)
-        status = call("comsol_status")
+        status = call("comsol_session", action="status")
     check("solve finished", status.get("busy") is False, str(status.get("job_status")))
     check(
         "solve recorded",
@@ -253,15 +253,15 @@ def test_comsol():
         s.STATE["job"] = None
         s.STATE["job_started"] = None
 
-    ev = call("comsol_eval", expression="T", unit="degC")
+    ev = call("comsol_results", action="eval", expression="T", unit="degC")
     check("eval range", ev.get("max", 0) > ev.get("min", 0), f"{ev.get('min')}..{ev.get('max')}")
 
     target = HOME / "stable.mph"
-    saved = call("comsol_save", path=str(target))
+    saved = call("comsol_model", action="save", path=str(target))
     check("saved", saved.get("ok") is True and target.exists(), str(saved))
     check("save_succeeded flag", saved.get("save_succeeded") is True)
     first_size = target.stat().st_size
-    saved2 = call("comsol_save", path=str(target))
+    saved2 = call("comsol_model", action="save", path=str(target))
     check("second save ok", saved2.get("ok") is True)
     check("backup created", bool(saved2.get("backup")) and Path(saved2["backup"]).exists())
     check("backup flag", saved2.get("backup_created") is True)
@@ -270,7 +270,7 @@ def test_comsol():
 
     # 只读文件：无论 COMSOL 是否允许覆盖，都不能丢原文件或报假成功
     os.chmod(target, 0o444)
-    locked = call("comsol_save", path=str(target), backup=False)
+    locked = call("comsol_model", action="save", path=str(target), backup=False)
     check("readonly save keeps target", target.exists() and target.stat().st_size > 0)
     check(
         "readonly save reports structured result",
@@ -318,6 +318,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_stop(stop_server=True)
+            s.comsol_session(action="stop", stop_server=True)
         except Exception:
             pass

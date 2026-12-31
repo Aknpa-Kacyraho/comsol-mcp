@@ -73,7 +73,7 @@ comsol_geometry(action="run")
 ### 按坐标（适合初建）
 
 ```
-comsol_selection(action="create", tag="sel_top", selection_type="Box",
+comsol_geometry(action="create_selection", tag="sel_top", selection_type="Box",
                  entity_dim=2,
                  box=[xmin,xmax,ymin,ymax,zmin,zmax])
 ```
@@ -164,15 +164,15 @@ comsol_python(code="java.study().create('std1').create('stat', 'Stationary')\n'o
 | 稳态 | `create('stat', 'Stationary')` |
 | 瞬态 | `create('time', 'Transient')` + `set('tlist', '0 1 2 5')` |
 | 特征频率 | `create('eig', 'Eigenfrequency')` |
-| 参数扫描 | `comsol_sweep(action="add", parameters=["T_hot"], values=["350 365 380"])` |
+| 参数扫描 | `comsol_study(action="sweep_add", parameters=["T_hot"], values=["350 365 380"])` |
 
 ## 8. 求解与结果
 
 ```
 comsol_solve()                       # 前台，长任务用 background=true
-comsol_eval("T", unit="degC")        # min/max/mean
-comsol_plot("T", unit="degC")        # 导出 PNG
-comsol_export("T", "out/T.csv")      # 带 x/y/z 坐标
+comsol_results(action="eval", expression="T", unit="degC")   # min/max/mean
+comsol_results(action="plot", expression="T", unit="degC")   # 导出 PNG
+comsol_results(action="export", expression="T", file="out/T.csv")  # 带 x/y/z 坐标
 ```
 
 ## 9. 常见失败与处理
@@ -180,7 +180,7 @@ comsol_export("T", "out/T.csv")      # 带 x/y/z 坐标
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 求解报"未定义材料属性 k" | 没加材料 | `comsol_material` |
-| 求解报"找不到解/不收敛" | 边界选择空了 | `comsol_selection(action="list")` 检查 entities |
+| 求解报"找不到解/不收敛" | 边界选择空了 | `comsol_geometry(action="list_selections")` 检查 entities |
 | 温度全场等于初值 | 没有有效边界条件 | 同上 |
 | 改参数后结果没变 | 几何/网格没重建 | `comsol_geometry(action="run")` + `comsol_mesh(action="build")` |
 | 布尔报"必须提供输入对象" | 用了 `properties.input` 直接 set | 工具已修复，用 `input`/`input2` 键 |

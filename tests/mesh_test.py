@@ -41,8 +41,8 @@ def stats_of(data):
 
 def main():
     t0 = time.time()
-    call("comsol_start", port=0, cores=2)
-    call("comsol_open", new=True, name="mesh_test")
+    call("comsol_session", action="start", port=0, cores=2)
+    call("comsol_model", action="new", name="mesh_test")
     call(
         "comsol_geometry",
         action="create",
@@ -135,7 +135,7 @@ def main():
     check("bndlayer mesh", (bl_stats.get("elements") or 0) > n_local, f"elements={bl_stats.get('elements')}")
 
     # 3D Sweep：圆柱六面体，源面走命名选择 sourceface
-    call("comsol_open", new=True, name="sweep3d")
+    call("comsol_model", action="new", name="sweep3d")
     call("comsol_params", values={"R": "0.03[m]", "H": "0.1[m]"})
     call(
         "comsol_geometry",
@@ -192,6 +192,6 @@ if __name__ == "__main__":
         sys.exit(main())
     finally:
         try:
-            s.comsol_stop(stop_server=True)
+            s.comsol_session(action="stop", stop_server=True)
         except Exception:
             pass

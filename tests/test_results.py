@@ -33,13 +33,13 @@ class ResultsTest(unittest.TestCase):
             server, "_need_model", return_value=model
         ):
             path = Path(folder) / "result.csv"
-            info = json.loads(server.comsol_export("V", str(path)))
+            info = json.loads(server.comsol_results(action="export", expression="V", file=str(path)))
             self.assertEqual(info["skipped_axes"], ["x", "z"])
             with path.open(encoding="utf-8-sig") as file:
                 rows = list(csv.reader(file))
             self.assertEqual(rows[0], ["index", "y", "real(V)", "imag(V)"])
             self.assertEqual(rows[2], ["1", "3.0", "1.0", "-2.0"])
             before = path.read_bytes()
-            error = json.loads(server.comsol_export("V", str(path), axis_expression="x"))
+            error = json.loads(server.comsol_results(action="export", expression="V", file=str(path), axis_expression="x"))
             self.assertIn("error", error)
             self.assertEqual(before, path.read_bytes())
