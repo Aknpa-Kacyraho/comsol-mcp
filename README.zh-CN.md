@@ -23,6 +23,14 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **长时间求解** —— 后台求解并通过状态轮询获取进度，而不是阻塞工具调用。
 - **安全保存** —— 覆盖模型前先创建带时间戳的 `.bak-*` 备份。
 
+## 0.8.3 使用说明
+
+重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.3`。0.8.3 只调整 MCP 工具注解，不增删工具、不改变工具行为：`destructiveHint=true` 仅保留给可能造成不可逆数据丢失或任意操作的 `comsol_model`（`remove` 卸载模型、`clear_data` 清除计算数据）、`comsol_stop`（关闭 server，未保存改动丢失）、`comsol_python`（任意代码执行）；`comsol_geometry` / `comsol_selection` / `comsol_physics` / `comsol_material` / `comsol_mesh` / `comsol_study` / `comsol_sweep` / `comsol_save` / `comsol_export` / `comsol_plot` / `comsol_report` 改为 `destructiveHint=false`，客户端工具列表不再把这些建模/导出工具显示为红色 Destructive。`remove` / `delete` / `clear` 等破坏性 action 仍在各工具说明与返回里逐项标明；需要额外确认时请按工具名配置权限。完整矩阵见 `docs/STABILITY.md`。
+
+### 0.8.3 兼容性提示
+
+- 仅注解变化：`destructiveHint=true` 的集合从 14 个工具缩为 `comsol_model`、`comsol_stop`、`comsol_python` 3 个；工具名、schema、行为与返回均不变。
+
 ## 0.8.2 使用说明
 
 重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.2`。0.8.2 是 0.8.1 之上的自检修复版，工具面仍是按实际使用划分的 **27 个工具**（不新增、不合并工具）：修复 `comsol_mesh(action="build", level=...)` 对已有网格不生效（现在会更新默认 `size` 特征的 `hauto` 后重新剖分，响应含 `features`）；`comsol_mesh(action="list"/"stats")` 不再隐式创建 `mesh1`；`comsol_selection.entity_dim` 默认值由 `0` 改为省略/`null`，显式 `0` 现在表示点（零维实体）选择；`comsol_eval` / `comsol_export` 可用带 `/` 的数据集 label（如 `std1/解 1`），响应 `dataset` 返回解析后的 tag；`comsol_physics` 在创建/修改特征前校验 `selection` 与 `named_selection` 互斥且命名选择须已存在（失败不再残留空特征）；`comsol_material` / `comsol_diagnose` 识别磁导率 `mur`；`comsol_solve(background=true)` 的 worker 任务 `operation` 统一为 `comsol_solve`；连接 ping 失败时 `connected` 与 `connection_state` 保持一致；`comsol_mesh` 的 `level`/`size`（1–9）与 `comsol_geometry.dimension`（0–3）增加范围校验；`comsol_study` 创建/加步骤失败时回滚半成品；`comsol_screenshot` 枚举窗口异常走结构化错误。

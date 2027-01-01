@@ -231,9 +231,9 @@ $env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
 | `NO_SOLUTION_DATA` | `comsol_datasets` 的 `has_data` | `comsol_solve` 重算；交付模型的数据集节点可能只是空壳 |
 | 进程突然消失 | `logs/comsol-mcp.log` | 检查是否被空闲退出或崩溃 |
 
-## 工具注解矩阵（0.8.1）
+## 工具注解矩阵（0.8.3）
 
-多 action 工具只要有任一 action 会修改/删除/覆盖状态就保守标 `destructiveHint=true`；`idempotentHint=true` 仅表示“相同调用重复执行得到相同有效状态”（只读工具、覆盖同名文件的 export/plot、重复 stop）；`comsol_report`/`comsol_screenshot` 默认文件名带时间戳，每次产生新文件，因此不标幂等；`comsol_python` 是任意代码执行逃生口，`openWorldHint=true`（可访问网络/文件系统）。
+`destructiveHint=true` 只保留给可能造成不可逆数据丢失或任意操作的工具：`comsol_model`（`remove` 卸载模型、`clear_data` 清除计算数据）、`comsol_stop`（关闭 server，未保存改动丢失）、`comsol_python`（任意代码执行）。其余多 action 建模/导出工具即使带 `remove`/`delete` 或覆盖同名输出文件的 action，也标 `destructiveHint=false`：它们只修改当前内存里的模型（磁盘上的 `.mph` 未保存不受影响，节点可重建、结果可重算），或只写显式指定的输出文件，且各工具说明与返回里逐 action 注明了 `remove` 与“同名文件会被覆盖”。这样客户端不会因为工具带清理动作就把整个建模流程标成 Destructive（0.8.1/0.8.2 曾按“任一 action 破坏即 true”的保守规则标记，导致 OpenCode 工具列表里 14 个工具显示红色 Destructive）。`idempotentHint=true` 仅表示“相同调用重复执行得到相同有效状态”（只读工具、覆盖同名文件的 export/plot、重复 stop）；`comsol_report`/`comsol_screenshot` 默认文件名带时间戳，每次产生新文件，因此不标幂等；`comsol_python` 是任意代码执行逃生口，`openWorldHint=true`（可访问网络/文件系统）。
 
 | 工具 | readOnly | destructive | idempotent | openWorld |
 |---|---|---|---|---|
@@ -242,27 +242,27 @@ $env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
 | `comsol_stop` | — | ✓ | ✓ | — |
 | `comsol_inspect` | ✓ | — | ✓ | — |
 | `comsol_datasets` | ✓ | — | ✓ | — |
-| `comsol_geometry` | — | ✓ | — | — |
-| `comsol_selection` | — | ✓ | — | — |
-| `comsol_physics` | — | ✓ | — | — |
+| `comsol_geometry` | — | — | — | — |
+| `comsol_selection` | — | — | — | — |
+| `comsol_physics` | — | — | — | — |
 | `comsol_diagnose` | ✓ | — | ✓ | — |
 | `comsol_help` | ✓ | — | ✓ | — |
 | `comsol_properties` | ✓ | — | ✓ | — |
-| `comsol_material` | — | ✓ | — | — |
+| `comsol_material` | — | — | — | — |
 | `comsol_open` | — | — | — | — |
-| `comsol_save` | — | ✓ | — | — |
+| `comsol_save` | — | — | — | — |
 | `comsol_model` | — | ✓ | — | — |
 | `comsol_params` | — | — | — | — |
-| `comsol_mesh` | — | ✓ | — | — |
-| `comsol_study` | — | ✓ | — | — |
-| `comsol_sweep` | — | ✓ | — | — |
+| `comsol_mesh` | — | — | — | — |
+| `comsol_study` | — | — | — | — |
+| `comsol_sweep` | — | — | — | — |
 | `comsol_solve` | — | — | — | — |
 | `comsol_eval` | ✓ | — | ✓ | — |
-| `comsol_export` | — | ✓ | ✓ | — |
-| `comsol_plot` | — | ✓ | ✓ | — |
-| `comsol_report` | — | ✓ | — | — |
+| `comsol_export` | — | — | ✓ | — |
+| `comsol_plot` | — | — | ✓ | — |
+| `comsol_report` | — | — | — | — |
 | `comsol_python` | — | ✓ | — | ✓ |
 | `comsol_desktop` | — | — | — | — |
 | `comsol_screenshot` | — | — | — | — |
 
-注解只是给客户端的提示，不代替权限或运行时安全控制；`comsol_python` 不是沙箱。
+注解只是给客户端的提示，不代替权限或运行时安全控制；`comsol_python` 不是沙箱。若客户端需要 Delete/Remove/Clear 操作的额外确认，请按工具名单独配置权限（例如 `comsol_model`、`comsol_stop`、`comsol_python` 以及带 `remove` action 的建模工具）。

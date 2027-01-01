@@ -87,6 +87,16 @@ class ToolSurface(unittest.TestCase):
         self.assertIsNone(selection_dim.get("default"))
         self.assertIn("点=0", selection_dim["description"])
 
+    def test_destructive_hint_only_for_data_loss_tools(self):
+        destructive = {
+            name
+            for name, tool in self.by_name.items()
+            if tool["annotations"]["destructiveHint"]
+        }
+        self.assertEqual(
+            destructive, {"comsol_model", "comsol_python", "comsol_stop"}
+        )
+
 
 class Routing(unittest.TestCase):
     def test_status_returns_state(self):

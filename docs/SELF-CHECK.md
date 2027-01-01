@@ -6,10 +6,11 @@
 > 这是 0.4.0 时期的历史记录。0.7.0 曾把工具合并为 15 个，0.8.0 已按实际使用拆回 27 个：文中的工具名现在都还在，
 > 只有 `comsol_use` 并入了 `comsol_model(action="use")`（另新增了 `comsol_datasets`），详见 README 的工具表与迁移表。
 >
-> 当前口径（0.8.2）：27 个工具（按实际使用划分）、`comsol_help` 11 个主题、7 个离线 unittest 模块（`tests/test_*.py`）
+> 当前口径（0.8.3）：27 个工具（按实际使用划分）、`comsol_help` 11 个主题、7 个离线 unittest 模块（`tests/test_*.py`）
 > + 8 个 live 脚本（smoke/modeling/full/edge/mesh/boolean/stability/validate）+ `examples/plate_with_holes.py`。
 > 0.8.0/0.8.1 的全面自检、修复清单与 GPT 评审记录见 [docs/reviews/selfcheck-2026-12/](reviews/selfcheck-2026-12/README.md)；
-> 0.8.2 的代码自检（mesh/selection/dataset label/physics 校验等 12 项修复）见 [docs/reviews/selfcheck-2027-01/](reviews/selfcheck-2027-01/README.md)。
+> 0.8.2 的代码自检（mesh/selection/dataset label/physics 校验等 12 项修复）见 [docs/reviews/selfcheck-2027-01/](reviews/selfcheck-2027-01/README.md)；
+> 0.8.3 的工具注解调整（`destructiveHint` 收敛到 3 个工具）见 [docs/reviews/annotation-2027-01/](reviews/annotation-2027-01/README.md)。
 
 ## 用户视角
 

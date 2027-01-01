@@ -1634,7 +1634,6 @@ def _set_geometry_props(feat, properties: dict | None) -> list[str]:
         "tag 省略时自动生成；update 需要 properties；delete 是破坏性操作，会移除特征。"
         "返回 JSON（updated 带 properties_set）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_geometry(
     action: Annotated[str, Field(description="list（默认）| create 新建 | update 改属性 | delete 删除 | run 重建几何。")] = "list",
@@ -1857,7 +1856,6 @@ def _selection_job(
         "condition 留空自动（域用 intersects，其余用 inside），需要完全包含时传 inside；tag 省略时自动生成 sel_<N>；"
         "remove 是破坏性操作。返回 JSON（selections / selection / entities / removed）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_selection(
     action: Annotated[str, Field(description="list（默认）列出选择 | create 新建选择 | remove 删除选择。")] = "list",
@@ -1915,7 +1913,6 @@ def comsol_selection(
         "dimension 是 COMSOL 实体维度：点=0、1D 域=1、2D 边界=1、2D 域=2、3D 面=2、3D 域=3；留空按几何自动推断（gdim-1，1D 为 1；1D 点特征与域特征请显式传 dimension）。"
         "返回 JSON（physics/interface/feature/selection/properties_set/removed 等）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_physics(
     action: Annotated[
@@ -2853,7 +2850,6 @@ def comsol_properties(
         "remove 是破坏性操作，会删除材料及其物性。"
         "返回 JSON（materials/material/selection/properties_set/removed 等）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_material(
     action: Annotated[str, Field(description="list 列出材料（默认）| create 新建 | update 改属性或作用域 | remove 删除。")] = "list",
@@ -3194,7 +3190,6 @@ def comsol_open(
         "未重新打开验证）；失败返回 ok=false 与 error_code：SAVE_LOCKED（文件可能被 Desktop 打开）、SAVE_PERMISSION_DENIED、"
         "SAVE_NO_SPACE、BACKUP_FAILED、SAVE_VERIFY_FAILED、SAVE_FAILED，不删除原文件。"
     ),
-    destructive=True,
 )
 def comsol_save(
     path: Annotated[
@@ -3499,7 +3494,6 @@ def _mesh_feature_list(m) -> list[dict[str, Any]]:
         "build 会重新剖分并覆盖现有网格，且可带 level/size 更新全局尺寸等级后再剖分，响应包含 features 与 stats。"
         "返回 JSON（features/stats：elements、vertices、min_quality、mean_quality 等）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_mesh(
     action: Annotated[
@@ -3806,7 +3800,6 @@ def _study_info(j, tag: str) -> dict[str, Any]:
         "step 可指定步骤 tag（默认 stat/time/eig/freq）；set 不带 step 改研究本身（需要 properties）；remove 是破坏性操作。"
         "返回 JSON（studies/created/step/properties_set 等）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_study(
     action: Annotated[str, Field(description="list（默认）| create 新建研究 | add_step 加步骤 | set 改属性 | remove 删除研究。")] = "list",
@@ -3933,7 +3926,6 @@ def comsol_study(
         "还没有研究时先用 comsol_study(action='create')。"
         "返回 JSON（studies 配置，或 study/parameters/values/moved_first、removed）；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
 )
 def comsol_sweep(
     action: Annotated[str, Field(description="list（默认）查看扫描配置 | add 添加/更新参数扫描 | remove 删除扫描。")] = "list",
@@ -4536,7 +4528,6 @@ def comsol_eval(
         "轴值用 SI 单位且形状必须匹配；file 必填（相对路径相对项目目录），同名文件会被覆盖。"
         "返回 JSON：dataset/expression/unit/rows/columns/skipped_axes/file/size_bytes；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
     idempotent=True,
 )
 def comsol_export(
@@ -4570,7 +4561,6 @@ def comsol_export(
         "（保留在结果树中直到下次覆盖，不改动你的其他图组）。"
         "返回 JSON：expression/unit/dimension/curves/dataset/plot_group/image/exists/size_bytes；出错返回 error/error_code/hint。"
     ),
-    destructive=True,
     idempotent=True,
 )
 def comsol_plot(
@@ -4602,7 +4592,6 @@ def comsol_plot(
         "返回 JSON：report（Markdown 路径）、image（PNG 路径或 null）、expressions、physics_type、validation_ok、size_bytes；"
         "出错返回 error/error_code/hint。"
     ),
-    destructive=True,
     idempotent=False,
 )
 def comsol_report(

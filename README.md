@@ -23,6 +23,14 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **Long solves** — background solving with status polling instead of blocked tool calls.
 - **Safe saves** — timestamped `.bak-*` backups before overwriting a model.
 
+## 0.8.3 Notes
+
+After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.8.3`. 0.8.3 only adjusts MCP tool annotations — no tools are added or removed and behavior is unchanged: `destructiveHint=true` is kept only for tools that can cause irreversible data loss or run arbitrary code — `comsol_model` (`remove` unloads a model, `clear_data` discards computed data), `comsol_stop` (stops the server and loses unsaved changes), and `comsol_python` (arbitrary code). `comsol_geometry` / `comsol_selection` / `comsol_physics` / `comsol_material` / `comsol_mesh` / `comsol_study` / `comsol_sweep` / `comsol_save` / `comsol_export` / `comsol_plot` / `comsol_report` now use `destructiveHint=false`, so clients no longer show these modeling/export tools as red "Destructive" in the tool list. Destructive actions such as `remove` / `delete` / `clear` remain documented per action in each tool description and response; configure per-tool permissions if you want extra confirmation. Full matrix: `docs/STABILITY.md`.
+
+### Compatibility notes for 0.8.3
+
+- Annotation change only: the `destructiveHint=true` set shrinks from 14 tools to `comsol_model`, `comsol_stop`, and `comsol_python`; tool names, schemas, behavior, and responses are unchanged.
+
 ## 0.8.2 Notes
 
 After restarting the MCP server, call `comsol_status` and confirm that `mcp_version` is `0.8.2`. 0.8.2 is a self-check fix release on top of 0.8.1; the tool surface is still the **27 usage-driven tools** (no tools added or merged). It fixes `comsol_mesh(action="build", level=...)` having no effect on an existing mesh (it now updates the default `size` feature's `hauto` and remeshes; the response includes `features`), stops `comsol_mesh(action="list"/"stats")` from implicitly creating `mesh1`, changes `comsol_selection.entity_dim` default from `0` to omitted/`null` (explicit `0` now selects points — zero-dimensional entities), resolves dataset labels containing `/` (e.g. `std1/解 1`) in `comsol_eval` / `comsol_export` and returns the resolved tag in `dataset`, validates `comsol_physics` `selection` / `named_selection` mutual exclusivity and existence before creating or updating a feature (no more leftover half-created features), adds `mur` to known material properties (`comsol_material` / `comsol_diagnose`), names background-solve worker tasks `comsol_solve`, keeps `connected` consistent with `connection_state` after a failed ping, range-checks `comsol_mesh` `level`/`size` (1–9) and `comsol_geometry.dimension` (0–3), rolls back half-created studies/steps in `comsol_study`, and routes window-enumeration failures in `comsol_screenshot` to structured errors.
