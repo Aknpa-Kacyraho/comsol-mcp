@@ -23,6 +23,17 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - **长时间求解** —— 后台求解并通过状态轮询获取进度，而不是阻塞工具调用。
 - **安全保存** —— 覆盖模型前先创建带时间戳的 `.bak-*` 备份。
 
+## 0.8.2 使用说明
+
+重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.2`。0.8.2 是 0.8.1 之上的自检修复版，工具面仍是按实际使用划分的 **27 个工具**（不新增、不合并工具）：修复 `comsol_mesh(action="build", level=...)` 对已有网格不生效（现在会更新默认 `size` 特征的 `hauto` 后重新剖分，响应含 `features`）；`comsol_mesh(action="list"/"stats")` 不再隐式创建 `mesh1`；`comsol_selection.entity_dim` 默认值由 `0` 改为省略/`null`，显式 `0` 现在表示点（零维实体）选择；`comsol_eval` / `comsol_export` 可用带 `/` 的数据集 label（如 `std1/解 1`），响应 `dataset` 返回解析后的 tag；`comsol_physics` 在创建/修改特征前校验 `selection` 与 `named_selection` 互斥且命名选择须已存在（失败不再残留空特征）；`comsol_material` / `comsol_diagnose` 识别磁导率 `mur`；`comsol_solve(background=true)` 的 worker 任务 `operation` 统一为 `comsol_solve`；连接 ping 失败时 `connected` 与 `connection_state` 保持一致；`comsol_mesh` 的 `level`/`size`（1–9）与 `comsol_geometry.dimension`（0–3）增加范围校验；`comsol_study` 创建/加步骤失败时回滚半成品；`comsol_screenshot` 枚举窗口异常走结构化错误。
+
+### 0.8.2 兼容性提示
+
+- `comsol_selection.entity_dim` 默认值由 `0` 改为省略/`null`；旧调用若用 `0` 表示“自动取几何维度”，应省略或传 `null`；显式 `0` 现在表示点选择（2D 边界仍传 `1`、域传 `2`；3D 面=2、边=1、域=3）。
+- `comsol_eval` / `comsol_export` 用 label 指定 `dataset` 时，响应里的 `dataset` 返回解析后的 tag（如 `dset1`）；同名 label 歧义时报 `INVALID_ARGUMENT`，请改用 tag。
+- `comsol_mesh(action="build", level=...)` 现在会真正更新尺寸并重新剖分（以前对已有网格是空操作）；`list`/`stats` 在组件还没有网格时返回 `mesh: null` 与空统计，不再创建 `mesh1`。
+- `comsol_physics` 的 `named_selection` 必须已存在于当前组件的命名选择中，且不能与 `selection` 同时传（与 `comsol_material` 一致）。
+
 ## 0.8.1 使用说明
 
 重启 MCP 服务后调用 `comsol_status`，确认 `mcp_version` 为 `0.8.1`。0.8.1 是 0.8.0 的自检修复版，工具面仍是按实际使用划分的 **27 个工具**（不新增、不合并工具）：修复 1D 点特征 `dimension=0` 被当成自动推断、`comsol_diagnose(physics_type="general")` 误报类型不匹配、`comsol_help(topic="study")` 频域写成 `freq`（应为 `plist`）、`comsol_plot` 未求解时未返回 `NO_SOLUTION_DATA` 且 `dataset` 不支持 label；`comsol_material` 新增 `selection` / `named_selection` 绑定域；`comsol_study` 的 `study` 省略时作用于第一个研究；`update` / `set` 漏传属性会报 `INVALID_ARGUMENT`；`MODEL_STALE` / `MODEL_AMBIGUOUS` / `CLIENT_DISCONNECTED` 补上 `error_code`；最近任务的 `operation` 统一为 `comsol_*` 工具名；`comsol_python` 暴露 `jpype` 并把刷新状态改为 best-effort。
@@ -65,7 +76,7 @@ MCP client (opencode / Claude Desktop / Cline / ...)
 - 后台求解：`background=true` 立即返回 `job_id`，用 `comsol_status` 轮询；后台求解期间只有 `comsol_status` 与离线的 `comsol_help` 可调用，其他需要 COMSOL 的工具返回 `MODEL_BUSY`。
 - 保存：`comsol_save(version=True)` 生成 `<name>_<timestamp>.mph`（同秒追加 `-2`、`-3`）；`backup=True` 先把旧文件复制为 `.bak-时间戳`，备份失败则取消保存；失败码有 `SAVE_LOCKED` / `SAVE_PERMISSION_DENIED` 等。
 - 材料作用域：`comsol_material(action="create"/"update", selection=[1])` 或 `named_selection="core"` 把材料绑定到域；`action="list"` 返回每个材料的 `domains`。
-- 命名选择：`entity_dim` 是 COMSOL 实体维度（随几何维度变化）：2D 域=2、边界=1；3D 域=3、面=2、边=1；0=自动取几何维度。显式选择 `comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])`（0.7.0 起修复了 Explicit 选择在 COMSOL 6.4 上创建失败的问题）。
+- 命名选择：`entity_dim` 是 COMSOL 实体维度（随几何维度变化）：2D 域=2、边界=1、点=0；3D 域=3、面=2、边=1、点=0；留空=自动取几何维度（旧版用 `0` 表示自动的调用请省略或传 `null`；显式 `0` 现在表示点选择）。显式选择 `comsol_selection(action="create", selection_type="Explicit", entity_dim=1, entities=[...])`（0.7.0 起修复了 Explicit 选择在 COMSOL 6.4 上创建失败的问题）。
 - 物理场特征维度：`dimension` 留空按几何自动推断（3D 边界 2、2D 边界 1、1D 为 1）；1D 点特征（如传输线 `LumpedPort`）显式传 `dimension=0`，1D 域特征传 `dimension=1`。
 
 例如，求解后先确认数据集，再按实际 tag 导出复数反射系数：

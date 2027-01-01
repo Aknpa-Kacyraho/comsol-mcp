@@ -83,6 +83,9 @@ class ToolSurface(unittest.TestCase):
         dimension = self.by_name["comsol_physics"]["inputSchema"]["properties"]["dimension"]
         self.assertIsNone(dimension.get("default"))
         self.assertIn("点=0", dimension["description"])
+        selection_dim = self.by_name["comsol_selection"]["inputSchema"]["properties"]["entity_dim"]
+        self.assertIsNone(selection_dim.get("default"))
+        self.assertIn("点=0", selection_dim["description"])
 
 
 class Routing(unittest.TestCase):

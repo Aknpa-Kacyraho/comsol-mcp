@@ -40,6 +40,7 @@ class SolveJobs(unittest.TestCase):
             recent = s.WORKER.status()["recent_tasks"][0]
             self.assertEqual(recent["task_id"], reply["task_id"])
             self.assertEqual(recent["status"], "failed")
+            self.assertEqual(recent["operation"], "comsol_solve")
         self.assertEqual(len(ids), 2)
 
     def test_busy_until_completion(self):

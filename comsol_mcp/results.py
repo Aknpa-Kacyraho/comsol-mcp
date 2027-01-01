@@ -3,17 +3,49 @@
 import numpy as np
 
 
+def _dataset_label(node) -> str:
+    """读取数据集节点的原始 label（MPh Node 用 name() 返回转义后的 label）。"""
+    name = getattr(node, "name", None)
+    if callable(name):
+        try:
+            return str(name()).replace("//", "/")
+        except Exception:
+            pass
+    label = getattr(node, "label", None)
+    if callable(label):
+        try:
+            return str(label())
+        except Exception:
+            pass
+    return ""
+
+
 def evaluate_options(model, dataset, unit=""):
+    """解析求值/导出的 dataset 参数（tag 或 label），返回传给 model.evaluate 的选项。
+
+    直接传 MPh 数据集节点而不是 label 字符串：COMSOL 默认 label 常含 "/"（如
+    "研究 1/解 1"），MPh 的节点路径会把 "/" 当成层级分隔符，导致按 label 查找失败。
+    """
     options = {"unit": unit} if unit else {}
     if dataset:
         nodes = (model / "datasets").children()
         by_tag = {str(node.tag()): node for node in nodes}
         if dataset in by_tag:
             options["dataset"] = by_tag[dataset]
-        elif dataset in model.datasets():
-            options["dataset"] = dataset
-        else:
-            raise ValueError(f"未知数据集 {dataset}，可用标签：{list(by_tag)}")
+            return options
+        matches = [node for node in nodes if _dataset_label(node) == dataset]
+        if len(matches) == 1:
+            options["dataset"] = matches[0]
+            return options
+        if matches:
+            tags = [str(node.tag()) for node in matches]
+            raise ValueError(
+                f"多个数据集使用相同 label {dataset!r}：{tags}；请改用数据集 tag。"
+            )
+        labels = sorted({_dataset_label(node) for node in nodes if _dataset_label(node)})
+        raise ValueError(
+            f"未知数据集 {dataset}，可用 tag：{list(by_tag)}；可用 label：{labels}"
+        )
     return options
 
 

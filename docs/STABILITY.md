@@ -146,9 +146,9 @@ Java 调用**永久阻塞**时线程仍然 alive，只能从 `worker.current.ela
 | `BACKEND_LOST` | 后台探测连续 2 次连不上 COMSOL server 端口（崩溃/被杀） | 状态 `connection_state="backend_lost"`；在途调用最多再等 0.5 秒即报错，后续调用不再排队；重启 MCP 再 `comsol_start` |
 | `NO_SOLUTION_DATA` | 数据集没有求解数据（未求解或数据被清除） | `comsol_eval` / `comsol_export` / `comsol_plot` 返回 `error_code` 与 `hint`（含 `dataset`）；先 `comsol_solve` 或 `comsol_datasets` 查看 |
 | `stopped` | 手动 `comsol_stop` | 本进程不能再连；重启 MCP |
-| `connected=false` | `CLIENT.models()` 抛异常 | 保留旧缓存并记录 `disconnected_reason`；可能是临时异常，`comsol_start` 会先 ping 再决定 |
+| `connection_state="unverified"` | `_refresh_state` 里 `CLIENT.models()` 抛异常 | 保留旧缓存与 `connected` 标记，记录 `disconnected_reason` 与 `last_refresh_error`；可能是临时异常，`comsol_start` 会先 ping 再决定（ping 失败则置 `connected=false`、`connection_state="disconnected"` 并返回 `CLIENT_DISCONNECTED`） |
 
-`_refresh_state` 的 `connected=false` 是**保守标记**，不等于已经确认 Client 死亡。`comsol_status` 会同时给出 `disconnected_reason`。
+`connection_state="unverified"` 是**保守标记**，不等于已经确认 Client 死亡；成功刷新后清空 `last_refresh_error` 并回到 `connected`。`comsol_status` 会同时给出 `disconnected_reason`。
 
 ### 后端进程崩溃（`BACKEND_LOST`）
 

@@ -66,6 +66,7 @@ MCP 调用成功、模型能求解，都不代表配置正确：
   - 静电：`relpermittivity`
   - 电流：`electricconductivity`
   - Darcy：`permeability`/`porosity`/`dynamicviscosity`
+  - 磁场：`mur`
 - 读不到只给 warning，不误判为缺失（COMSOL 元数据不一定完整）。
 
 > 材料属性必须用 `propertyGroup(...).getString()` / `getDouble()` 读取，**没有 `get()`**；v0.4.6 修复了 `comsol_material list` 因此读不到物性的问题。
