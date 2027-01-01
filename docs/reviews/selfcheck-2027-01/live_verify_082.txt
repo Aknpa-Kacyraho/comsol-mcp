@@ -1,0 +1,112 @@
+.\.venv\Scripts\python.exe : Starting local Comsol session.
+所在位置 行:1 字符: 106
++ ... ol-bridge'; .\.venv\Scripts\python.exe -X utf8 'C:\Users\q1162\AppDat ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Starting local Comsol session.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Starting external server process.
+Server restricted to 2 processor cores.
+Server listening on port 24233.
+Starting Java virtual machine.
+Java virtual machine has started.
+Connecting to server "localhost" at port 24233.
+Evaluating "T" on dataset "std1//解 1".
+Retrieving data.
+Finished retrieving data.
+Evaluating "T" on dataset "std1//解 1".
+Retrieving data.
+Finished retrieving data.
+Evaluating "x" on dataset "std1//解 1".
+Retrieving data.
+Finished retrieving data.
+Evaluating "y" on dataset "std1//解 1".
+Retrieving data.
+Finished retrieving data.
+Evaluating "z" on dataset "std1//解 1".
+Retrieving data.
+[comsol_start] {"connected": true, "port": 24233, "version": "6.4", "started_by_us": true, "models": []}
+[comsol_open] {"name": "verify082", "tag": "model1", "file": null, "components": [], "reused": false}
+[comsol_python] {"result": []}
+  PASS  geometry dim=5 rejected {'error': 'dimension 必须是 0（沿用/自动）、1、2 或 3，收到 5。', 'error_code': 'INVALID_ARGUMENT'}
+[comsol_python] {"result": []}
+  PASS  geometry bad dim leaves no component []->[]
+[comsol_geometry] {"created": "r1", "feature_type": "Rectangle", "component": "comp1", "geometry": "geom1", "properties_set": ["size", "pos"]}
+[comsol_geometry] {"geometry": "geom1", "domains": 1, "boundaries": 4, "elapsed_s": 0.09}
+[comsol_python] {"result": []}
+[comsol_mesh] {"component": "comp1", "mesh": null, "features": [], "stats": {"elements": 0, "vertices": 0, "min_quality": null, "mean_quality": null, "max_growth": null}, "hint": "组件还没有网格；comsol_mesh(action='build') 会创建 mesh1。"}
+  PASS  mesh list on fresh comp: mesh=None None
+  PASS  mesh list has empty stats 
+[comsol_mesh] {"component": "comp1", "mesh": null, "stats": {"elements": 0, "vertices": 0, "min_quality": null, "mean_quality": null, "max_growth": null}}
+  PASS  mesh stats on fresh comp: mesh=None 
+[comsol_python] {"result": []}
+  PASS  mesh list/stats did NOT create mesh1 []->[]
+[comsol_mesh] {"component": "comp1", "mesh": "mesh1", "level": 5, "features": [{"tag": "size", "type": "MeshSizeDefault", "selection": null}, {"tag": "ftri1", "type": "FreeTri", "selection": [1]}], "stats": {"elements": 312, "vertices": 180, "min_quality": 0.7671, "mean_quality": 0.9734, "max_growth": 1.45}, "elapsed_s": 0.07}
+  PASS  fresh build(level=5) > 0 elements=312
+  PASS  build response has features ['size', 'ftri1']
+[comsol_python] {"result": "5"}
+  PASS  hauto after build(level=5) == 5 5
+[comsol_mesh] {"component": "comp1", "mesh": "mesh1", "level": 3, "features": [{"tag": "size", "type": "MeshSizeDefault", "selection": null}, {"tag": "ftri1", "type": "FreeTri", "selection": [1]}], "stats": {"elements": 950, "vertices": 517, "min_quality": 0.764, "mean_quality": 0.9864, "max_growth": 1.493}, "elapsed_s": 0.03}
+[comsol_python] {"result": "3"}
+  PASS  build(level=3) on built mesh refines 312 -> 950
+  PASS  hauto after build(level=3) == 3 3
+  PASS  mesh build level=99 rejected {'error': 'level/size 必须在 1–9 之间（或 0 表示不指定），收到 99。', 'error_code': 'INVALID_ARGUMENT'}
+  PASS  mesh size=12 rejected {'error': 'level/size 必须在 1–9 之间（或 0 表示不指定），收到 12。', 'error_code': 'INVALID_ARGUMENT'}
+[comsol_selection] {"selection": "pts", "type": "Box", "entity_dim": 0, "entities": [1, 2, 3, 4]}
+  PASS  2D point Box selection -> 4 points [1, 2, 3, 4]
+  PASS  point selection entity_dim=0 
+[comsol_selection] {"selection": "pts_ex", "type": "Explicit", "entity_dim": 0, "entities": [1, 2]}
+  PASS  Explicit point selection [1,2] [1, 2]
+[comsol_selection] {"selection": "dom_all", "type": "Box", "entity_dim": 2, "entities": [1]}
+  PASS  omitted entity_dim -> auto 2D domain {'selection': 'dom_all', 'type': 'Box', 'entity_dim': 2, 'entities': [1]}
+[comsol_selection] {"selection": "left_edge", "type": "Box", "entity_dim": 1, "entities": [1]}
+[comsol_selection] {"selection": "right_edge", "type": "Box", "entity_dim": 1, "entities": [4]}
+  PASS  left/right boundary selections non-empty [1] / [4]
+[comsol_material] {"material": "mat1", "preset": "copper", "properties_set": ["thermalconductivity", "density", "heatcapacity", "youngsmodulus", "poissonsratio", "electricconductivity", "relpermittivity"], "selection": [1]}
+  PASS  material created 
+[comsol_material] {"material": "mat1", "properties_set": ["mur"], "selection": null}
+  PASS  material update mur ['mur']
+[comsol_material] {"component": "comp1", "materials": [{"tag": "mat1", "label": "材料 1", "properties": {"thermalconductivity": "400[W/(m*K)]", "density": "8960[kg/m^3]", "heatcapacity": "385[J/(kg*K)]", "youngsmodulus": "110e9[Pa]", "poissonsratio": "0.35", "relpermittivity": "1", "mur": "1000", "electricconductivity": "5.998e7[S/m]"}, "
+  PASS  material list exposes mur 1000
+[comsol_physics] {"interface": "ht", "type": "HeatTransfer", "geometry": "geom1"}
+[comsol_physics] {"component": "comp1", "physics": [{"tag": "ht", "type": "HeatTransfer", "label": "固体传热", "features": [{"tag": "solid1", "type": "SolidHeatTransferModel", "selection": [1]}, {"tag": "init1", "type": "init", "selection": [1]}, {"tag": "ins1", "type": "ThermalInsulation", "selection": [1, 2, 3, 4]}, {"tag": "idi1", "type
+  PASS  physics missing named_selection -> INVALID_ARGUMENT {'error': "找不到命名选择 nope，现有：['pts', 'pts_ex', 'dom_all', 'left_edge', 'right_edge']。先用 comsol_selection(action='create') 创建，或检查 component。", 'error_code': 'INVALID_ARGUMENT'}
+  PASS  physics selection+both -> INVALID_ARGUMENT {'error': 'selection 与 named_selection 只能传一个（二选一）。', 'error_code': 'INVALID_ARGUMENT'}
+[comsol_physics] {"component": "comp1", "physics": [{"tag": "ht", "type": "HeatTransfer", "label": "固体传热", "features": [{"tag": "solid1", "type": "SolidHeatTransferModel", "selection": [1]}, {"tag": "init1", "type": "init", "selection": [1]}, {"tag": "ins1", "type": "ThermalInsulation", "selection": [1, 2, 3, 4]}, {"tag": "idi1", "type
+  PASS  failed physics adds leave no half-created feature ['solid1', 'init1', 'ins1', 'idi1', 'ltneb1', 'os1', 'cib1', 'dcont1'] vs ['solid1', 'init1', 'ins1', 'idi1', 'ltneb1', 'os1', 'cib1', 'dcont1']
+[comsol_physics] {"feature": "temp_left", "type": "TemperatureBoundary", "dimension": 1, "selection": [1], "properties_set": ["T0"]}
+  PASS  physics valid named_selection works [1]
+[comsol_physics] {"feature": "temp_right", "type": "TemperatureBoundary", "dimension": 1, "selection": [4], "properties_set": ["T0"]}
+  PASS  second boundary added 
+[comsol_study] {"created": "std1", "step": "stat", "step_type": "Stationary", "properties_set": [], "study": {"tag": "std1", "label": "std1", "steps": [{"tag": "stat", "type": "Stationary", "properties": {}}]}}
+  PASS  study created 
+[comsol_solve] {"job_id": "solve-20270101-185258-3b2744758c36", "study": "std1", "elapsed_s": 3.5, "solutions_count": 1, "datasets": [{"tag": "dset1", "label": "std1/解 1", "solution": "sol1", "has_data": true}], "hint": "结果在 datasets 里：用 tag（如 dset3）或 label 作为 comsol_eval / comsol_export / comsol_plot 的 dataset；has_data=false 的数据集需要重
+  PASS  solved 3.5
+  PASS  dataset label contains '/' std1/解 1
+[comsol_eval] {"expression": "T", "unit": "degC", "dataset": "dset1", "size": 4399, "finite": true, "nonfinite_count": 0, "min": 20.0, "max": 100.00000000000011, "mean": 60.106381295623784}
+  PASS  eval by label works max=100.00000000000011 dataset=dset1 err=None
+[comsol_export] {"dataset": "dset1", "skipped_axes": ["z"], "expression": "T", "unit": "degC", "rows": 4399, "columns": ["index", "x", "y", "T"], "file": "C:\\Users\\q1162\\AppData\\Local\\Temp\\comsol-mcp-082-scp24cq9\\by_label_082.csv", "size_bytes": 276938}
+  PASS  export by label works dataset=dset1 rows=4399 err=None
+  PASS  export file exists 
+[comsol_solve] {"submitted": true, "job_id": "solve-20270101-185302-952eeb491a71", "task_id": "t0036", "study": "auto", "background": true, "hint": "用 comsol_status 轮询 job_status；不要重复提交。"}
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+Telling the server on port 24233 to shut down.
+Server on port 24233 has stopped.
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": true, "job": "solve-20270101-185302-
+[comsol_status] {"connected": true, "connection_state": "connected", "host": "localhost", "port": 24233, "backend_reachable": null, "backend_checked": null, "version": "6.4", "models": [{"name": "verify082", "tag": "model1"}], "current": {"name": "verify082", "tag": "model1", "file": null}, "busy": false, "job": null, "job_status": "c
+  PASS  background solve operation == comsol_solve t0036 comsol_solve succeeded
+
+finished in 40.8s
+
+all checks passed
+Exiting the Java virtual machine.
